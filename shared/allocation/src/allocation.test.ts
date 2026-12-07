@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { allocatePayment } from './allocation.js';
+import { allocatePayment, splitBetweenLenders } from './allocation.js';
 
 describe('allocatePayment', () => {
   it('should allocate payment in penalty → interest → principal order', () => {
@@ -65,5 +65,31 @@ describe('allocatePayment', () => {
         outstandingPrincipal: 1000,
       }),
     );
+  });
+});
+
+describe('splitBetweenLenders', () => {
+  it('should split the loan amount between Bank and NBFC', () => {
+    assert.deepEqual(splitBetweenLenders(50000000), {
+      total: 50000000,
+      bank: 40000000,
+      nbfc: 10000000,
+    });
+  });
+
+  it('should handle paise rounding correctly', () => {
+    assert.deepEqual(splitBetweenLenders(101), {
+      total: 101,
+      bank: 80,
+      nbfc: 21,
+    });
+  });
+
+  it('should reject negative amounts', () => {
+    assert.throws(() => splitBetweenLenders(-100));
+  });
+
+  it('should reject fractional paise', () => {
+    assert.throws(() => splitBetweenLenders(100.5));
   });
 });

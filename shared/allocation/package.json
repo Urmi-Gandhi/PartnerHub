@@ -1,0 +1,23 @@
+{
+  "name": "@partnerhub/allocation",
+  "version": "1.0.0",
+  "description": "Shared payment allocation logic for PartnerHub",
+  "private": true,
+  "type": "module",
+  "main": "./dist/allocation.js",
+  "types": "./dist/allocation.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/allocation.d.ts",
+      "import": "./dist/allocation.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/allocation.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^7.0.2"
+  }
+}

@@ -26,6 +26,21 @@ function validateAmounts(input: AllocationInput): void {
   }
 }
 
+/** Splits an amount in paise between Bank (80%) and NBFC (20%). */
+export function splitBetweenLenders(amount: number): ComponentAllocation {
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw new Error('Amount must be a non-negative integer.');
+  }
+
+  const bank = Math.floor(amount * 0.8);
+
+  return {
+    total: amount,
+    bank,
+    nbfc: amount - bank,
+  };
+}
+
 /**
  * Allocates borrower payments using the penalty → interest → principal waterfall.
  * Splits each allocated amount between Bank (80%) and NBFC (20%).
@@ -51,24 +66,9 @@ export function allocatePayment(input: AllocationInput): AllocationResult {
 
   // Split each component between Bank and NBFC.
   return {
-    penalty: {
-      total: penaltyTotal,
-      bank: Math.floor((penaltyTotal * 80) / 100),
-      nbfc: penaltyTotal - Math.floor((penaltyTotal * 80) / 100),
-    },
-
-    interest: {
-      total: interestTotal,
-      bank: Math.floor((interestTotal * 80) / 100),
-      nbfc: interestTotal - Math.floor((interestTotal * 80) / 100),
-    },
-
-    principal: {
-      total: principalTotal,
-      bank: Math.floor((principalTotal * 80) / 100),
-      nbfc: principalTotal - Math.floor((principalTotal * 80) / 100),
-    },
-
+    penalty: splitBetweenLenders(penaltyTotal),
+    interest: splitBetweenLenders(interestTotal),
+    principal: splitBetweenLenders(principalTotal),
     totalAllocated: penaltyTotal + interestTotal + principalTotal,
     unallocatedAmount: remainingPayment,
   };

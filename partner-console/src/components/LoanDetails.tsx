@@ -1,6 +1,6 @@
 import type { Loan } from '../data/loans';
 import { formatCurrency } from '../utils/currency';
-import { allocatePayment } from '../../../src/modules/allocation/allocation';
+import { allocatePayment } from '@partnerhub/allocation';
 import { emis } from '../data/emis';
 
 interface LoanDetailsProps {

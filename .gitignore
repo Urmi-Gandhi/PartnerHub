@@ -20,4 +20,9 @@ Thumbs.db
 # IDE
 .vscode/
 
+dist-test/
+
+# TypeScript build cache
+*.tsbuildinfo
+
 requirements

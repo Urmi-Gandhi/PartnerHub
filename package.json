@@ -4,14 +4,16 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
     "dev:mock-bank": "nodemon mock-bank/server.js",
     "dev:webhook-listener": "nodemon mock-bank/webhook-listener.js",
-    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "build:shared": "npm --prefix shared/allocation run build",
+    "test:shared": "npm --prefix shared/allocation test",
+    "build:console": "npm run build:shared && npm --prefix partner-console run build",
+    "build:api": "npm run build:shared && npm --prefix partner-api run build",
+    "build:all": "npm run build:shared && npm --prefix partner-console run build && npm --prefix partner-api run build"
   },
   "keywords": [],
   "author": "",
