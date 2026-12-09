@@ -1,4 +1,11 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Post,
+  Get,
+  Param,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 import { PartnerService } from './partner.service.js';
 import type {
   CreateLoanInput,
@@ -11,7 +18,15 @@ export class PartnerController {
 
   /** Accepts a loan submission from a partner. */
   @Post('loans')
-  submitLoan(@Body() input: CreateLoanInput): Loan {
+  async submitLoan(@Body() input: CreateLoanInput): Promise<Loan> {
     return this.partnerService.submitLoan(input);
+  }
+
+  /** Retrieves all loans belonging to a specific partner. */
+  @Get(':partnerId/loans')
+  async getPartnerLoans(
+    @Param('partnerId', ParseUUIDPipe) partnerId: string,
+  ): Promise<Loan[]> {
+    return this.partnerService.getPartnerLoans(partnerId);
   }
 }

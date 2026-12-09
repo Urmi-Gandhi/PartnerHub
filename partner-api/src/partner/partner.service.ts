@@ -9,8 +9,13 @@ import type {
 export class PartnerService {
   constructor(private readonly loanService: LoanService) {}
 
-  /** Submits a partner loan for creation. */
-  submitLoan(input: CreateLoanInput): Loan {
+  /** Submits a partner loan for transactional booking. */
+  async submitLoan(input: CreateLoanInput): Promise<Loan> {
     return this.loanService.createLoan(input);
+  }
+
+  /** Retrieves all loans submitted by a partner. */
+  async getPartnerLoans(partnerId: string): Promise<Loan[]> {
+    return this.loanService.getLoansByPartnerId(partnerId);
   }
 }

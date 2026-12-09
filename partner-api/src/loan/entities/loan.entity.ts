@@ -1,0 +1,89 @@
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  JoinColumn,
+  CreateDateColumn,
+  UpdateDateColumn,
+  Index,
+} from 'typeorm';
+import type { Relation } from 'typeorm';
+import { Partner } from '../../partner/entities/partner.entity.js';
+import type { LoanStatus } from '../interfaces/loan.interface.js';
+
+/** Represents a loan submitted by a partner organization. */
+@Entity('loans')
+@Index('IDX_loans_partner_created_at', ['partnerId', 'createdAt'])
+export class Loan {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'partner_id', type: 'uuid' })
+  partnerId!: string;
+
+  @ManyToOne(() => Partner, { nullable: false })
+  @JoinColumn({ name: 'partner_id' })
+  partner!: Relation<Partner>;
+
+  @Column({
+    name: 'borrower_name',
+    type: 'varchar',
+    length: 255,
+  })
+  borrowerName!: string;
+
+  /** Loan amount in paise. */
+  @Column({
+    type: 'bigint',
+    transformer: {
+      to: (value: number) => value,
+      from: (value: string) => {
+        const amount = Number(value);
+
+        if (!Number.isSafeInteger(amount)) {
+          throw new Error('Loan amount exceeds safe integer range.');
+        }
+
+        return amount;
+      },
+    },
+  })
+  amount!: number;
+
+  /** Annual interest rate in percentage. */
+  @Column({
+    name: 'interest_rate',
+    type: 'numeric',
+    precision: 5,
+    scale: 2,
+    transformer: {
+      to: (value: number) => value,
+      from: (value: string) => Number(value),
+    },
+  })
+  interestRate!: number;
+
+  /** Loan tenure in months. */
+  @Column({ type: 'integer' })
+  tenure!: number;
+
+  @Column({
+    type: 'enum',
+    enum: ['Pending', 'Disbursed', 'Completed', 'Failed'],
+    default: 'Pending',
+  })
+  status!: LoanStatus;
+
+  @CreateDateColumn({
+    name: 'created_at',
+    type: 'timestamptz',
+  })
+  createdAt!: Date;
+
+  @UpdateDateColumn({
+    name: 'updated_at',
+    type: 'timestamptz',
+  })
+  updatedAt!: Date;
+}

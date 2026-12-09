@@ -1,4 +1,10 @@
-import { Controller, Get, Param, NotFoundException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  NotFoundException,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 import { LoanService } from './loan.service.js';
 import type { Loan, LenderSplit } from './interfaces/loan.interface.js';
 
@@ -8,8 +14,8 @@ export class LoanController {
 
   /** Retrieves an existing loan by its unique ID. */
   @Get(':id')
-  getLoanById(@Param('id') id: string): Loan {
-    const loan = this.loanService.getLoanById(id);
+  async getLoanById(@Param('id', ParseUUIDPipe) id: string): Promise<Loan> {
+    const loan = await this.loanService.getLoanById(id);
 
     if (!loan) {
       throw new NotFoundException(`Loan ${id} not found`);
@@ -18,10 +24,12 @@ export class LoanController {
     return loan;
   }
 
-  /** Retrieves the funding contribution of each lender. */
+  /** Retrieves the stored funding contribution of each lender. */
   @Get(':id/lender-split')
-  getLenderSplit(@Param('id') id: string): LenderSplit {
-    const lenderSplit = this.loanService.getLenderSplit(id);
+  async getLenderSplit(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<LenderSplit> {
+    const lenderSplit = await this.loanService.getLenderSplit(id);
 
     if (!lenderSplit) {
       throw new NotFoundException(`Loan ${id} not found`);

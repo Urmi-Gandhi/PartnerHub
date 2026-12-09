@@ -1,8 +1,18 @@
 import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module.js';
 
+/** Bootstraps the NestJS application using validated configuration. */
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  await app.listen(process.env.PORT ?? 3000);
+
+  const configService = app.get(ConfigService);
+  const port = configService.getOrThrow<number>('PORT');
+
+  await app.listen(port);
 }
-await bootstrap();
+
+bootstrap().catch((error: unknown) => {
+  console.error('Failed to start PartnerHub API:', error);
+  process.exit(1);
+});
