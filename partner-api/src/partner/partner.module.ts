@@ -4,10 +4,11 @@ import { LoanModule } from '../loan/loan.module.js';
 import { PartnerController } from './partner.controller.js';
 import { PartnerService } from './partner.service.js';
 import { Partner } from './entities/partner.entity.js';
+import { ParsePartnerRefPipe } from './pipes/parse-partner-ref.pipe.js';
 
 @Module({
   imports: [LoanModule, TypeOrmModule.forFeature([Partner])],
   controllers: [PartnerController],
-  providers: [PartnerService],
+  providers: [PartnerService, ParsePartnerRefPipe],
 })
 export class PartnerModule {}

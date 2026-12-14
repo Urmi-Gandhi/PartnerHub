@@ -33,6 +33,22 @@ export class Loan {
   })
   borrowerName!: string;
 
+  @Column({
+    name: 'partner_loan_ref',
+    type: 'varchar',
+    length: 100,
+    nullable: true,
+  })
+  partnerLoanRef: string | null;
+
+  @Column({
+    name: 'borrower_pan',
+    type: 'varchar',
+    length: 10,
+    nullable: true,
+  })
+  borrowerPan: string | null;
+
   /** Loan amount in paise. */
   @Column({
     type: 'bigint',

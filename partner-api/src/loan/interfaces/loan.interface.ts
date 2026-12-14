@@ -4,17 +4,11 @@ export type LoanStatus = 'Pending' | 'Disbursed' | 'Completed' | 'Failed';
 export interface Loan {
   id: string;
   partnerId: string;
+  partnerLoanRef: string | null;
   borrowerName: string;
-
-  /** Loan amount in paise. */
   amount: number;
-
-  /** Annual interest rate in percentage. */
   interestRate: number;
-
-  /** Loan tenure in months. */
   tenure: number;
-
   status: LoanStatus;
   createdAt: string;
 }
@@ -22,7 +16,9 @@ export interface Loan {
 /** Represents the input required to create a loan. */
 export interface CreateLoanInput {
   partnerId: string;
+  partnerLoanRef: string;
   borrowerName: string;
+  borrowerPan: string;
   amount: number;
   interestRate: number;
   tenure: number;

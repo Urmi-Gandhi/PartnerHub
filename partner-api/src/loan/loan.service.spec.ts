@@ -37,6 +37,20 @@ describe('LoanService', () => {
     tenure: 24,
     status: 'Pending',
     createdAt: new Date('2026-12-08T09:30:00.000Z'),
+    partnerLoanRef: 'PARTNER-LN-001',
+    borrowerPan: 'ABCDE1234F',
+  };
+
+  const expectedLoanResponse = {
+    id: mockLoan.id,
+    partnerId: mockLoan.partnerId,
+    partnerLoanRef: mockLoan.partnerLoanRef,
+    borrowerName: mockLoan.borrowerName,
+    amount: mockLoan.amount,
+    interestRate: mockLoan.interestRate,
+    tenure: mockLoan.tenure,
+    status: mockLoan.status,
+    createdAt: mockLoan.createdAt.toISOString(),
   };
 
   const mockManager = {
@@ -83,10 +97,7 @@ describe('LoanService', () => {
 
       const result = await service.getLoanById(mockLoan.id);
 
-      expect(result).toEqual({
-        ...mockLoan,
-        createdAt: mockLoan.createdAt.toISOString(),
-      });
+      expect(result).toEqual(expectedLoanResponse);
 
       expect(mockLoanRepository.findOne).toHaveBeenCalledWith({
         where: { id: mockLoan.id },
@@ -167,12 +178,7 @@ describe('LoanService', () => {
 
       const result = await service.getLoansByPartnerId(mockLoan.partnerId);
 
-      expect(result).toEqual([
-        {
-          ...mockLoan,
-          createdAt: mockLoan.createdAt.toISOString(),
-        },
-      ]);
+      expect(result).toEqual([expectedLoanResponse]);
 
       expect(mockLoanRepository.find).toHaveBeenCalledWith({
         where: { partnerId: mockLoan.partnerId },
@@ -192,7 +198,9 @@ describe('LoanService', () => {
   describe('createLoan', () => {
     const validInput: CreateLoanInput = {
       partnerId: mockLoan.partnerId,
+      partnerLoanRef: mockLoan.partnerLoanRef,
       borrowerName: mockLoan.borrowerName,
+      borrowerPan: mockLoan.borrowerPan,
       amount: mockLoan.amount,
       interestRate: mockLoan.interestRate,
       tenure: mockLoan.tenure,
@@ -224,10 +232,7 @@ describe('LoanService', () => {
 
       const result = await service.createLoan(validInput);
 
-      expect(result).toEqual({
-        ...mockLoan,
-        createdAt: mockLoan.createdAt.toISOString(),
-      });
+      expect(result).toEqual(expectedLoanResponse);
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
 
@@ -315,6 +320,50 @@ describe('LoanService', () => {
       );
 
       expect(mockManager.save).toHaveBeenCalledTimes(2);
+    });
+
+    it('should reject a blank partner loan reference', async () => {
+      await expect(
+        service.createLoan({
+          ...validInput,
+          partnerLoanRef: '',
+        }),
+      ).rejects.toThrow();
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject a partner loan reference exceeding 100 characters', async () => {
+      await expect(
+        service.createLoan({
+          ...validInput,
+          partnerLoanRef: 'A'.repeat(101),
+        }),
+      ).rejects.toThrow();
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject an invalid borrower PAN', async () => {
+      await expect(
+        service.createLoan({
+          ...validInput,
+          borrowerPan: 'INVALID',
+        }),
+      ).rejects.toThrow();
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject an empty borrower PAN', async () => {
+      await expect(
+        service.createLoan({
+          ...validInput,
+          borrowerPan: '',
+        }),
+      ).rejects.toThrow();
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 });

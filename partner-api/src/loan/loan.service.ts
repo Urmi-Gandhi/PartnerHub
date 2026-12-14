@@ -24,6 +24,7 @@ export class LoanService {
     return {
       id: loan.id,
       partnerId: loan.partnerId,
+      partnerLoanRef: loan.partnerLoanRef,
       borrowerName: loan.borrowerName,
       amount: loan.amount,
       interestRate: loan.interestRate,
