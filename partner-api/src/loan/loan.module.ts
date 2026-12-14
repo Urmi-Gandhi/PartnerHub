@@ -5,10 +5,16 @@ import { LoanService } from './loan.service.js';
 import { LoanController } from './loan.controller.js';
 import { Loan } from './entities/loan.entity.js';
 import { LenderShare } from './entities/lender-share.entity.js';
+import { AuthModule } from '../auth/auth.module.js';
+import { ParsePartnerRefPipe } from '../partner/pipes/parse-partner-ref.pipe.js';
 
 @Module({
-  imports: [RepaymentModule, TypeOrmModule.forFeature([Loan, LenderShare])],
-  providers: [LoanService],
+  imports: [
+    RepaymentModule,
+    TypeOrmModule.forFeature([Loan, LenderShare]),
+    AuthModule,
+  ],
+  providers: [LoanService, ParsePartnerRefPipe],
   exports: [LoanService],
   controllers: [LoanController],
 })

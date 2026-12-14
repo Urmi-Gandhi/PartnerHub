@@ -1,59 +1,46 @@
-import { useState } from 'react';
-import Header from './components/Header';
-import LoanTable from './components/LoanTable';
-import LoanDetails from './components/LoanDetails';
-import AddLoanForm from './components/AddLoanForm';
-import { loans } from './data/loans';
-import type { Loan } from './data/loans';
-import type { LoanResponse } from './types/loan.types';
+import { Routes, Route, Navigate } from 'react-router-dom';
+
+import LoginPage from './pages/LoginPage';
+import LoansPage from './pages/LoansPage';
+import LoanDetailsPage from './pages/LoanDetailsPage';
+import AddLoanPage from './pages/AddLoanPage';
+import SettlementsPage from './pages/SettlementsPage';
+import UnauthorizedPage from './pages/UnauthorizedPage';
+
+import ProtectedRoute from './routes/ProtectedRoute';
+import PublicRoute from './routes/PublicRoute';
+import AppLayout from './layouts/AppLayout';
+
 import './App.css';
 
-function App() {
-  const [status, setStatus] = useState('All');
-  const [selectedLoan, setSelectedLoan] = useState<Loan | null>(null);
-  const [showAddLoan, setShowAddLoan] = useState(false);
-  const [createdLoans, setCreatedLoans] = useState<Loan[]>([]);
-
-  const allLoans = [...createdLoans, ...loans];
-
-  const filteredLoans =
-    status === 'All' ? allLoans : allLoans.filter((loan) => loan.status === status);
-
-  /** Adds a newly created loan to the loan table. */
-  function handleLoanCreated(loan: LoanResponse) {
-    setCreatedLoans((previous) => [loan, ...previous]);
-    setStatus('All');
-  }
-
+export default function App() {
   return (
-    <div>
-      <Header title="PartnerHub" subtitle="Partner Console" />
+    <Routes>
+      <Route element={<PublicRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+      </Route>
 
-      {showAddLoan ? (
-        <AddLoanForm onLoanCreated={handleLoanCreated} onCancel={() => setShowAddLoan(false)} />
-      ) : selectedLoan ? (
-        <LoanDetails loan={selectedLoan} onBack={() => setSelectedLoan(null)} />
-      ) : (
-        <>
-          <h2>Partner Loans</h2>
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/loans" element={<LoansPage />} />
 
-          <select value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="All">All Statuses</option>
-            <option value="Pending">Pending</option>
-            <option value="Disbursed">Disbursed</option>
-            <option value="Completed">Completed</option>
-            <option value="Failed">Failed</option>
-          </select>
+          <Route path="/loans/:id" element={<LoanDetailsPage />} />
 
-          <button className="add-loan-button" onClick={() => setShowAddLoan(true)}>
-            + Add Loan
-          </button>
+          <Route element={<ProtectedRoute allowedRoles={['OPS']} />}>
+            <Route path="/loans/new" element={<AddLoanPage />} />
+          </Route>
 
-          <LoanTable loans={filteredLoans} onSelectLoan={setSelectedLoan} />
-        </>
-      )}
-    </div>
+          <Route element={<ProtectedRoute allowedRoles={['FINANCE']} />}>
+            <Route path="/settlements" element={<SettlementsPage />} />
+          </Route>
+
+          <Route path="/unauthorized" element={<UnauthorizedPage />} />
+        </Route>
+      </Route>
+
+      <Route path="/" element={<Navigate to="/loans" replace />} />
+
+      <Route path="*" element={<Navigate to="/loans" replace />} />
+    </Routes>
   );
 }
-
-export default App;

@@ -1,40 +1,41 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { PartnerController } from './partner.controller.js';
 import { PartnerService } from './partner.service.js';
-import { CreatePartnerLoanDto } from './dto/create-partner-loan.dto.js';
+import { PartnerApiKeyGuard } from './guards/partner-api-key.guard.js';
+import type { PartnerRequest } from './interfaces/partner-request.interface.js';
 
 describe('PartnerController', () => {
   let controller: PartnerController;
 
-  const mockPartnerService = {
-    submitLoan: vi.fn(),
-    getPartnerLoans: vi.fn(),
-  };
+  const partnerId = 'b48b8c96-a200-4d87-afe2-6e4125a60cf3';
 
-  const validInput: CreatePartnerLoanDto = {
-    partnerId: 'b48b8c96-a200-4d87-afe2-6e4125a60cf3',
-    partnerLoanRef: '  PARTNER-LN-001  ',
-    borrowerName: '  Rahul Sharma  ',
+  const otherPartnerId = '11111111-1111-4111-8111-111111111111';
+
+  const request = {
+    partner: {
+      id: partnerId,
+      name: 'Demo Lending Partner',
+    },
+  } as PartnerRequest;
+
+  const input = {
+    partnerId,
+    partnerLoanRef: 'TEST-LN-001',
+    borrowerName: ' Rahul Sharma ',
     borrowerPan: 'ABCDE1234F',
     amount: 50000000,
     tenure: 24,
     rate: 12,
   };
 
-  const mockLoanResponse = {
-    id: '11111111-1111-4111-8111-111111111111',
-    partnerId: validInput.partnerId,
-    partnerLoanRef: 'PARTNER-LN-001',
-    borrowerName: 'Rahul Sharma',
-    amount: validInput.amount,
-    interestRate: validInput.rate,
-    tenure: validInput.tenure,
-    status: 'Pending',
-    createdAt: '2026-12-08T09:30:00.000Z',
+  const mockPartnerService = {
+    submitLoan: vi.fn(),
+    getPartnerLoans: vi.fn(),
   };
 
   beforeEach(async () => {
-    vi.resetAllMocks();
+    vi.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PartnerController],
@@ -44,7 +45,10 @@ describe('PartnerController', () => {
           useValue: mockPartnerService,
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(PartnerApiKeyGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<PartnerController>(PartnerController);
   });
@@ -54,21 +58,26 @@ describe('PartnerController', () => {
   });
 
   it('should map the DTO to the loan service input', async () => {
-    mockPartnerService.submitLoan.mockResolvedValue(mockLoanResponse);
+    const response = {
+      id: 'loan-1',
+      status: 'Pending',
+    };
 
-    const result = await controller.submitLoan(validInput, 'PARTNER-LN-001');
+    mockPartnerService.submitLoan.mockResolvedValue(response);
+
+    const result = await controller.submitLoan(input, 'TEST-LN-001', request);
 
     expect(mockPartnerService.submitLoan).toHaveBeenCalledWith({
-      partnerId: validInput.partnerId,
-      partnerLoanRef: 'PARTNER-LN-001',
+      partnerId,
+      partnerLoanRef: 'TEST-LN-001',
       borrowerName: 'Rahul Sharma',
-      borrowerPan: validInput.borrowerPan,
-      amount: validInput.amount,
-      interestRate: validInput.rate,
-      tenure: validInput.tenure,
+      borrowerPan: input.borrowerPan,
+      amount: input.amount,
+      interestRate: input.rate,
+      tenure: input.tenure,
     });
 
-    expect(result).toEqual(mockLoanResponse);
+    expect(result).toEqual(response);
   });
 
   it('should propagate loan submission errors', async () => {
@@ -77,19 +86,47 @@ describe('PartnerController', () => {
     );
 
     await expect(
-      controller.submitLoan(validInput, 'PARTNER-LN-001'),
+      controller.submitLoan(input, 'TEST-LN-001', request),
     ).rejects.toThrow('Loan creation failed');
   });
 
   it('should return loans belonging to a partner', async () => {
-    mockPartnerService.getPartnerLoans.mockResolvedValue([mockLoanResponse]);
+    const loans = [
+      {
+        id: 'loan-1',
+        partnerId,
+      },
+    ];
 
-    const result = await controller.getPartnerLoans(validInput.partnerId);
+    mockPartnerService.getPartnerLoans.mockResolvedValue(loans);
 
-    expect(mockPartnerService.getPartnerLoans).toHaveBeenCalledWith(
-      validInput.partnerId,
-    );
+    const result = await controller.getPartnerLoans(partnerId, request);
 
-    expect(result).toEqual([mockLoanResponse]);
+    expect(mockPartnerService.getPartnerLoans).toHaveBeenCalledWith(partnerId);
+
+    expect(result).toEqual(loans);
+  });
+
+  it('should prevent access to another partner loans', async () => {
+    await expect(
+      controller.getPartnerLoans(otherPartnerId, request),
+    ).rejects.toThrow(ForbiddenException);
+
+    expect(mockPartnerService.getPartnerLoans).not.toHaveBeenCalled();
+  });
+
+  it('should prevent creating loans for another partner', async () => {
+    await expect(
+      controller.submitLoan(
+        {
+          ...input,
+          partnerId: otherPartnerId,
+        },
+        'TEST-LN-001',
+        request,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    expect(mockPartnerService.submitLoan).not.toHaveBeenCalled();
   });
 });

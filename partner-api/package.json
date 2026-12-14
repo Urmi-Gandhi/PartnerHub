@@ -23,15 +23,19 @@
     "migration:generate": "node --env-file=.env ./node_modules/typeorm/cli.js migration:generate -d dist/config/data-source.js",
     "migration:run": "node --env-file=.env ./node_modules/typeorm/cli.js migration:run -d dist/config/data-source.js",
     "migration:revert": "node --env-file=.env ./node_modules/typeorm/cli.js migration:revert -d dist/config/data-source.js",
-    "migration:show": "node --env-file=.env ./node_modules/typeorm/cli.js migration:show -d dist/config/data-source.js"
+    "migration:show": "node --env-file=.env ./node_modules/typeorm/cli.js migration:show -d dist/config/data-source.js",
+    "partner:provision-key": "node --env-file=.env dist/scripts/provision-partner-key.js",
+    "user:provision": "node --env-file=.env dist/scripts/provision-user.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
+    "@nestjs/jwt": "^12.0.5",
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/typeorm": "^12.0.3",
     "@partnerhub/allocation": "file:../shared/allocation",
+    "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "joi": "^18.3.2",
@@ -45,6 +49,7 @@
     "@nestjs/mau": "^0.2.6",
     "@nestjs/schematics": "^12.0.0",
     "@nestjs/testing": "^12.0.1",
+    "@types/bcrypt": "^6.0.0",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
     "@types/supertest": "^7.0.0",

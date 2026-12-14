@@ -13,6 +13,9 @@ import { envValidationSchema } from './config/env.validation.js';
 import { getDatabaseConfig } from './config/database.config.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 import { AuditModule } from './audit/audit.module.js';
+import { UserModule } from './user/user.module.js';
+import { AuthModule } from './auth/auth.module.js';
+import { FinanceModule } from './finance/finance.module.js';
 
 @Module({
   imports: [
@@ -31,6 +34,9 @@ import { AuditModule } from './audit/audit.module.js';
     RepaymentModule,
     WebhookModule,
     AuditModule,
+    UserModule,
+    AuthModule,
+    FinanceModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -22,6 +22,16 @@ export class Partner {
   })
   isActive!: boolean;
 
+  @Column({
+    name: 'api_key_hash',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+    unique: true,
+    select: false,
+  })
+  apiKeyHash: string | null;
+
   @CreateDateColumn({
     name: 'created_at',
     type: 'timestamptz',

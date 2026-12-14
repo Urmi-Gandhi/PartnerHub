@@ -4,11 +4,22 @@ import {
   Param,
   NotFoundException,
   ParseUUIDPipe,
+  Body,
+  Post,
 } from '@nestjs/common';
 import { LoanService } from './loan.service.js';
 import type { Loan, LenderSplit } from './interfaces/loan.interface.js';
+import { UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
+import { UserRole } from '../user/enums/user-role.enum.js';
+import { CreatePartnerLoanDto } from '../partner/dto/create-partner-loan.dto.js';
+import { ParsePartnerRefPipe } from '../partner/pipes/parse-partner-ref.pipe.js';
 
 @Controller('loans')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.OPS, UserRole.FINANCE)
 export class LoanController {
   constructor(private readonly loanService: LoanService) {}
 
@@ -36,5 +47,24 @@ export class LoanController {
     }
 
     return lenderSplit;
+  }
+
+  /** Allows an internal OPS user to book a loan. */
+  @Post()
+  @Roles(UserRole.OPS)
+  async createLoan(
+    @Body() input: CreatePartnerLoanDto,
+    @Body('partnerLoanRef', ParsePartnerRefPipe)
+    partnerLoanRef: string,
+  ): Promise<Loan> {
+    return this.loanService.createLoan({
+      partnerId: input.partnerId,
+      partnerLoanRef,
+      borrowerName: input.borrowerName.trim(),
+      borrowerPan: input.borrowerPan,
+      amount: input.amount,
+      interestRate: input.rate,
+      tenure: input.tenure,
+    });
   }
 }
