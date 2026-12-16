@@ -6,8 +6,9 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
+import type { CorrelatedRequest } from '../interfaces/correlated-request.interface.js';
 
 interface ExceptionResponse {
   message?: string | string[];
@@ -21,9 +22,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const context = host.switchToHttp();
     const response = context.getResponse<Response>();
-    const request = context.getRequest<Request>();
+    const request = context.getRequest<CorrelatedRequest>();
 
-    const correlationId = randomUUID();
+    const correlationId = request.correlationId ?? randomUUID();
+
+    response.setHeader('x-correlation-id', correlationId);
 
     const status =
       exception instanceof HttpException

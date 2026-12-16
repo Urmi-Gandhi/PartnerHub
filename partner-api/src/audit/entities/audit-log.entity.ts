@@ -67,6 +67,13 @@ export class AuditLog {
   })
   newData!: Record<string, unknown> | null;
 
+  @Column({
+    name: 'correlation_id',
+    type: 'uuid',
+    nullable: true,
+  })
+  correlationId: string | null;
+
   @CreateDateColumn({
     name: 'created_at',
     type: 'timestamptz',

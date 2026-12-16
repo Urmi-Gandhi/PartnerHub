@@ -12,10 +12,15 @@ import type {
 import { AllocationService } from '../repayment/allocation/allocation.service.js';
 import { Loan as LoanEntity } from './entities/loan.entity.js';
 import { LenderShare, LenderType } from './entities/lender-share.entity.js';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Repository, Brackets } from 'typeorm';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Partner } from '../partner/entities/partner.entity.js';
 import { createLoanSchema } from './validation/create-loan.validation.js';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
+import { createLoanAuditSnapshot } from '../audit/utils/audit-snapshot.util.js';
+import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
+import type { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
 
 @Injectable()
 export class LoanService {
@@ -44,10 +49,15 @@ export class LoanService {
 
     @InjectDataSource()
     private readonly dataSource: DataSource,
+
+    private readonly auditService: AuditService,
   ) {}
 
   /** Books a loan and its lender contributions in a single transaction. */
-  async createLoan(input: CreateLoanInput): Promise<Loan> {
+  async createLoan(
+    input: CreateLoanInput,
+    auditContext: AuditContext,
+  ): Promise<Loan> {
     this.validateLoanInput(input);
 
     return this.dataSource.transaction(async (manager) => {
@@ -88,7 +98,19 @@ export class LoanService {
 
       await manager.save(LenderShare, [bankShare, nbfcShare]);
 
-      return this.toLoanResponse(savedLoan);
+      const loanResponse = this.toLoanResponse(savedLoan);
+
+      await this.auditService.createLog(
+        {
+          ...auditContext,
+          entityId: savedLoan.id,
+          previousData: null,
+          newData: createLoanAuditSnapshot(loanResponse),
+        },
+        manager,
+      );
+
+      return loanResponse;
     });
   }
 
@@ -160,6 +182,56 @@ export class LoanService {
       nbfc: {
         percentage: nbfc.percentage,
         amount: nbfc.amount,
+      },
+    };
+  }
+
+  /** Returns paginated loans with server-side filtering. */
+  async getLoans(query: GetLoansQueryDto): Promise<PaginatedResponse<Loan>> {
+    const { page, limit, status, search, partnerId } = query;
+
+    const queryBuilder = this.loanRepository.createQueryBuilder('loan');
+
+    if (status) {
+      queryBuilder.andWhere('loan.status = :status', {
+        status,
+      });
+    }
+
+    if (partnerId) {
+      queryBuilder.andWhere('loan.partnerId = :partnerId', {
+        partnerId,
+      });
+    }
+
+    const searchTerm = search?.trim();
+
+    if (searchTerm) {
+      queryBuilder.andWhere(
+        new Brackets((qb) => {
+          qb.where('loan.borrowerName ILIKE :search', {
+            search: `%${searchTerm}%`,
+          }).orWhere('loan.partnerLoanRef ILIKE :search', {
+            search: `%${searchTerm}%`,
+          });
+        }),
+      );
+    }
+
+    const [loans, total] = await queryBuilder
+      .orderBy('loan.createdAt', 'DESC')
+      .addOrderBy('loan.id', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      data: loans.map((loan) => this.toLoanResponse(loan)),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
       },
     };
   }

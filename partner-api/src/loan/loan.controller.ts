@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Body,
   Post,
+  Query,
 } from '@nestjs/common';
 import { LoanService } from './loan.service.js';
 import type { Loan, LenderSplit } from './interfaces/loan.interface.js';
@@ -16,12 +17,25 @@ import { Roles } from '../auth/decorators/roles.decorator.js';
 import { UserRole } from '../user/enums/user-role.enum.js';
 import { CreatePartnerLoanDto } from '../partner/dto/create-partner-loan.dto.js';
 import { ParsePartnerRefPipe } from '../partner/pipes/parse-partner-ref.pipe.js';
+import { Audit } from '../audit/decorators/audit.decorator.js';
+import { CurrentAuditContext } from '../audit/decorators/current-audit-context.decorator.js';
+import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
+import { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
+import type { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
 
 @Controller('loans')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.OPS, UserRole.FINANCE)
 export class LoanController {
   constructor(private readonly loanService: LoanService) {}
+
+  /** Retrieves paginated loans with optional filters. */
+  @Get()
+  async getLoans(
+    @Query() query: GetLoansQueryDto,
+  ): Promise<PaginatedResponse<Loan>> {
+    return this.loanService.getLoans(query);
+  }
 
   /** Retrieves an existing loan by its unique ID. */
   @Get(':id')
@@ -49,22 +63,27 @@ export class LoanController {
     return lenderSplit;
   }
 
-  /** Allows an internal OPS user to book a loan. */
+  /** Creates a loan on behalf of a partner by an OPS user. */
   @Post()
   @Roles(UserRole.OPS)
+  @Audit('CREATE_LOAN', 'Loan')
   async createLoan(
     @Body() input: CreatePartnerLoanDto,
     @Body('partnerLoanRef', ParsePartnerRefPipe)
     partnerLoanRef: string,
+    @CurrentAuditContext() auditContext: AuditContext,
   ): Promise<Loan> {
-    return this.loanService.createLoan({
-      partnerId: input.partnerId,
-      partnerLoanRef,
-      borrowerName: input.borrowerName.trim(),
-      borrowerPan: input.borrowerPan,
-      amount: input.amount,
-      interestRate: input.rate,
-      tenure: input.tenure,
-    });
+    return this.loanService.createLoan(
+      {
+        partnerId: input.partnerId,
+        partnerLoanRef,
+        borrowerName: input.borrowerName.trim(),
+        borrowerPan: input.borrowerPan,
+        amount: input.amount,
+        interestRate: input.rate,
+        tenure: input.tenure,
+      },
+      auditContext,
+    );
   }
 }

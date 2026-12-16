@@ -16,6 +16,7 @@ describe('HttpExceptionFilter', () => {
   const mockResponse = {
     status: vi.fn(),
     json: vi.fn(),
+    setHeader: vi.fn(),
   };
 
   const mockRequest = {

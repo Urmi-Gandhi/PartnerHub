@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -16,6 +16,9 @@ import { AuditModule } from './audit/audit.module.js';
 import { UserModule } from './user/user.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { FinanceModule } from './finance/finance.module.js';
+
+import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware.js';
+import { RedisModule } from './redis/redis.module.js';
 
 @Module({
   imports: [
@@ -37,8 +40,14 @@ import { FinanceModule } from './finance/finance.module.js';
     UserModule,
     AuthModule,
     FinanceModule,
+    RedisModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  /** Registers middleware for all application routes. */
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(CorrelationIdMiddleware).forRoutes('{*path}');
+  }
+}

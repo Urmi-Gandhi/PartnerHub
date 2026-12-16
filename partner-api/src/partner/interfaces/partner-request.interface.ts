@@ -1,8 +1,10 @@
-import type { Request } from 'express';
+import type { CorrelatedRequest } from '../../common/interfaces/correlated-request.interface.js';
 
-export interface PartnerRequest extends Request {
-  partner: {
-    id: string;
-    name: string;
-  };
+export interface AuthenticatedPartner {
+  id: string;
+  name: string;
+}
+
+export interface PartnerRequest extends CorrelatedRequest {
+  partner: AuthenticatedPartner;
 }

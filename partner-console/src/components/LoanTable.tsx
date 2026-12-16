@@ -1,9 +1,9 @@
-import type { Loan } from '../data/loans';
+import type { LoanResponse } from '../types/loan.types';
 import { formatCurrency } from '../utils/currency';
 
 interface LoanTableProps {
-  loans: Loan[];
-  onSelectLoan: (loan: Loan) => void;
+  loans: LoanResponse[];
+  onSelectLoan: (loan: LoanResponse) => void;
 }
 
 function LoanTable({ loans, onSelectLoan }: LoanTableProps) {
@@ -11,7 +11,7 @@ function LoanTable({ loans, onSelectLoan }: LoanTableProps) {
     <table>
       <thead>
         <tr>
-          <th>Loan ID</th>
+          <th>Loan Reference</th>
           <th>Borrower</th>
           <th>Loan Amount</th>
           <th>Interest Rate</th>
@@ -23,7 +23,7 @@ function LoanTable({ loans, onSelectLoan }: LoanTableProps) {
       <tbody>
         {loans.map((loan) => (
           <tr key={loan.id} onClick={() => onSelectLoan(loan)}>
-            <td>{loan.id}</td>
+            <td title={loan.id}>{loan.partnerLoanRef || loan.id}</td>
             <td>{loan.borrowerName}</td>
             <td>{formatCurrency(loan.amount)}</td>
             <td>{loan.interestRate}%</td>

@@ -1,23 +1,44 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import LoanDetails from '../components/LoanDetails';
-import { useLoans } from '../hooks/useLoans';
+import { useLoanDetailsQuery } from '../hooks/useLoanDetailsQuery';
 
 export default function LoanDetailsPage() {
-  const { id } = useParams();
   const navigate = useNavigate();
-  const { loans } = useLoans();
+  const { id } = useParams<{ id: string }>();
 
-  const loan = loans.find((item) => item.id === id);
+  const { loanQuery, lenderSplitQuery } = useLoanDetailsQuery(id ?? '');
 
-  if (!loan) {
-    return (
-      <div>
-        <h2>Loan not found</h2>
-
-        <button onClick={() => navigate('/loans')}>Back to Loans</button>
-      </div>
-    );
+  if (!id) {
+    return <p>Invalid loan ID.</p>;
   }
 
-  return <LoanDetails loan={loan} onBack={() => navigate('/loans')} />;
+  return (
+    <div>
+      <button type="button" className="loan-back-button" onClick={() => navigate('/loans')}>
+        ← Back to Loans
+      </button>
+
+      {(loanQuery.isPending || lenderSplitQuery.isPending) && <p>Loading loan details...</p>}
+
+      {loanQuery.isError && (
+        <div role="alert" className="loan-query-error">
+          <p>{loanQuery.error.message}</p>
+
+          <button onClick={() => void loanQuery.refetch()}>Retry</button>
+        </div>
+      )}
+
+      {lenderSplitQuery.isError && (
+        <div role="alert" className="loan-query-error">
+          <p>{lenderSplitQuery.error.message}</p>
+
+          <button onClick={() => void lenderSplitQuery.refetch()}>Retry</button>
+        </div>
+      )}
+
+      {loanQuery.data && lenderSplitQuery.data && (
+        <LoanDetails loan={loanQuery.data} lenderSplit={lenderSplitQuery.data} />
+      )}
+    </div>
+  );
 }

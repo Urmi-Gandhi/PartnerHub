@@ -1,84 +1,102 @@
-import type { Loan } from '../data/loans';
+import type { LoanResponse, LenderSplitResponse } from '../types/loan.types';
 import { formatCurrency } from '../utils/currency';
-import { allocatePayment } from '@partnerhub/allocation';
-import { emis } from '../data/emis';
 
 interface LoanDetailsProps {
-  loan: Loan;
-  onBack: () => void;
+  loan: LoanResponse;
+  lenderSplit: LenderSplitResponse;
 }
 
-function LoanDetails({ loan, onBack }: LoanDetailsProps) {
-  const loanEmis = emis.filter((emi) => emi.loanId === loan.id);
-
-  const emiAllocations = loanEmis.map((emi) => ({
-    emiId: emi.id,
-    paymentAmount: emi.paymentAmount,
-    allocation: allocatePayment({
-      paymentAmount: emi.paymentAmount,
-      outstandingPenalty: emi.outstandingPenalty,
-      outstandingInterest: emi.outstandingInterest,
-      outstandingPrincipal: emi.outstandingPrincipal,
-    }),
-  }));
-  console.log(emiAllocations);
+export default function LoanDetails({ loan, lenderSplit }: LoanDetailsProps) {
   return (
     <div className="loan-details">
-      <button onClick={onBack}>Back to Loans</button>
+      <section className="loan-details-card">
+        <h2>Loan Details</h2>
 
-      <h2>Loan Details - {loan.id}</h2>
+        <div className="loan-details-grid">
+          <div>
+            <label>Loan Reference</label>
+            <strong>{loan.partnerLoanRef || loan.id}</strong>
+          </div>
 
-      <p>Borrower: {loan.borrowerName}</p>
-      <p>Loan Amount: {formatCurrency(loan.amount)}</p>
-      <p>Interest Rate: {loan.interestRate}%</p>
-      <p>Tenure: {loan.tenure} months</p>
-      <p>Status: {loan.status}</p>
+          <div>
+            <label>Borrower</label>
+            <strong>{loan.borrowerName}</strong>
+          </div>
 
-      <h2>EMI Allocation</h2>
+          <div>
+            <label>Loan Amount</label>
+            <strong>{formatCurrency(loan.amount)}</strong>
+          </div>
 
-      {emiAllocations.length === 0 ? (
-        <p>No EMI records available.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>EMI ID</th>
-              <th>Payment Amount</th>
-              <th>Penalty</th>
-              <th>Interest</th>
-              <th>Principal</th>
-              <th>Bank (80%)</th>
-              <th>NBFC (20%)</th>
-              <th>Unallocated</th>
-            </tr>
-          </thead>
+          <div>
+            <label>Interest Rate</label>
+            <strong>{loan.interestRate}%</strong>
+          </div>
 
-          <tbody>
-            {emiAllocations.map(({ emiId, paymentAmount, allocation }) => (
-              <tr key={emiId}>
-                <td>{emiId}</td>
-                <td>{formatCurrency(paymentAmount)}</td>
-                <td>{formatCurrency(allocation.penalty.total)}</td>
-                <td>{formatCurrency(allocation.interest.total)}</td>
-                <td>{formatCurrency(allocation.principal.total)}</td>
-                <td>
-                  {formatCurrency(
-                    allocation.penalty.bank + allocation.interest.bank + allocation.principal.bank,
-                  )}
-                </td>
-                <td>
-                  {formatCurrency(
-                    allocation.penalty.nbfc + allocation.interest.nbfc + allocation.principal.nbfc,
-                  )}
-                </td>
-                <td>{formatCurrency(allocation.unallocatedAmount)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          <div>
+            <label>Tenure</label>
+            <strong>{loan.tenure} months</strong>
+          </div>
+
+          <div>
+            <label>Status</label>
+            <strong>{loan.status}</strong>
+          </div>
+
+          <div>
+            <label>Created At</label>
+            <strong>{new Date(loan.createdAt).toLocaleString('en-IN')}</strong>
+          </div>
+
+          <div>
+            <label>Loan ID</label>
+            <strong>{loan.id}</strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="loan-details-card">
+        <h2>Lender Contributions</h2>
+
+        <div className="lender-split-bar">
+          <div
+            className="lender-bank-bar"
+            style={{
+              width: `${lenderSplit.bank.percentage}%`,
+            }}
+          >
+            Bank {lenderSplit.bank.percentage}%
+          </div>
+
+          <div
+            className="lender-nbfc-bar"
+            style={{
+              width: `${lenderSplit.nbfc.percentage}%`,
+            }}
+          >
+            NBFC {lenderSplit.nbfc.percentage}%
+          </div>
+        </div>
+
+        <div className="lender-contributions">
+          <div className="lender-contribution">
+            <label>Bank ({lenderSplit.bank.percentage}%)</label>
+
+            <h3>{formatCurrency(lenderSplit.bank.amount)}</h3>
+          </div>
+
+          <div className="lender-contribution">
+            <label>NBFC ({lenderSplit.nbfc.percentage}%)</label>
+
+            <h3>{formatCurrency(lenderSplit.nbfc.amount)}</h3>
+          </div>
+        </div>
+      </section>
+
+      <section className="loan-details-card">
+        <h2>Repayment History</h2>
+        <p>Repayment integration is pending.</p>
+      </section>
     </div>
   );
 }
-
-export default LoanDetails;

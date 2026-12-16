@@ -6,6 +6,11 @@ import { Loan as LoanEntity } from './entities/loan.entity.js';
 import { LenderShare, LenderType } from './entities/lender-share.entity.js';
 import { Partner } from '../partner/entities/partner.entity.js';
 import type { CreateLoanInput } from './interfaces/loan.interface.js';
+import { AuditService } from '../audit/audit.service.js';
+import { AuditActorType } from '../audit/entities/audit-log.entity.js';
+import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
+import { Brackets } from 'typeorm';
+import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 
 describe('LoanService', () => {
   let service: LoanService;
@@ -18,6 +23,16 @@ describe('LoanService', () => {
   const mockLoanRepository = {
     findOne: vi.fn(),
     find: vi.fn(),
+    createQueryBuilder: vi.fn(),
+  };
+
+  const mockQueryBuilder = {
+    andWhere: vi.fn(),
+    orderBy: vi.fn(),
+    addOrderBy: vi.fn(),
+    skip: vi.fn(),
+    take: vi.fn(),
+    getManyAndCount: vi.fn(),
   };
 
   const mockLenderShareRepository = {
@@ -53,6 +68,18 @@ describe('LoanService', () => {
     createdAt: mockLoan.createdAt.toISOString(),
   };
 
+  const mockAuditService = {
+    createLog: vi.fn(),
+  };
+
+  const mockAuditContext: AuditContext = {
+    action: 'CREATE_LOAN',
+    entityType: 'Loan',
+    actorType: AuditActorType.PARTNER,
+    actorId: 'b48b8c96-a200-4d87-afe2-6e4125a60cf3',
+    correlationId: '22222222-2222-4222-8222-222222222222',
+  };
+
   const mockManager = {
     findOne: vi.fn(),
     create: vi.fn(),
@@ -80,6 +107,10 @@ describe('LoanService', () => {
         {
           provide: getDataSourceToken(),
           useValue: mockDataSource,
+        },
+        {
+          provide: AuditService,
+          useValue: mockAuditService,
         },
       ],
     }).compile();
@@ -195,6 +226,177 @@ describe('LoanService', () => {
     });
   });
 
+  describe('getLoans', () => {
+    beforeEach(() => {
+      mockLoanRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
+
+      mockQueryBuilder.andWhere.mockReturnValue(mockQueryBuilder);
+      mockQueryBuilder.orderBy.mockReturnValue(mockQueryBuilder);
+      mockQueryBuilder.addOrderBy.mockReturnValue(mockQueryBuilder);
+      mockQueryBuilder.skip.mockReturnValue(mockQueryBuilder);
+      mockQueryBuilder.take.mockReturnValue(mockQueryBuilder);
+
+      mockQueryBuilder.getManyAndCount.mockResolvedValue([[mockLoan], 1]);
+    });
+
+    it('should return paginated loans', async () => {
+      const query: GetLoansQueryDto = {
+        page: 1,
+        limit: 10,
+      };
+
+      const result = await service.getLoans(query);
+
+      expect(result).toEqual({
+        data: [expectedLoanResponse],
+        pagination: {
+          page: 1,
+          limit: 10,
+          total: 1,
+          totalPages: 1,
+        },
+      });
+
+      expect(mockLoanRepository.createQueryBuilder).toHaveBeenCalledWith(
+        'loan',
+      );
+
+      expect(mockQueryBuilder.skip).toHaveBeenCalledWith(0);
+      expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
+    });
+
+    it('should calculate the correct pagination offset', async () => {
+      mockQueryBuilder.getManyAndCount.mockResolvedValue([[mockLoan], 45]);
+
+      const result = await service.getLoans({
+        page: 3,
+        limit: 10,
+      });
+
+      expect(mockQueryBuilder.skip).toHaveBeenCalledWith(20);
+      expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
+
+      expect(result.pagination).toEqual({
+        page: 3,
+        limit: 10,
+        total: 45,
+        totalPages: 5,
+      });
+    });
+
+    it('should filter loans by status', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 10,
+        status: 'Pending',
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'loan.status = :status',
+        { status: 'Pending' },
+      );
+    });
+
+    it('should filter loans by partner ID', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 10,
+        partnerId: mockLoan.partnerId,
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'loan.partnerId = :partnerId',
+        { partnerId: mockLoan.partnerId },
+      );
+    });
+
+    it('should apply a search filter', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 10,
+        search: 'Rahul',
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        expect.any(Brackets),
+      );
+    });
+
+    it('should ignore blank search terms', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 10,
+        search: '   ',
+      });
+
+      expect(mockQueryBuilder.andWhere).not.toHaveBeenCalled();
+    });
+
+    it('should support combined filters', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 5,
+        status: 'Pending',
+        partnerId: mockLoan.partnerId,
+        search: 'Rahul',
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledTimes(3);
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'loan.status = :status',
+        { status: 'Pending' },
+      );
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'loan.partnerId = :partnerId',
+        { partnerId: mockLoan.partnerId },
+      );
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        expect.any(Brackets),
+      );
+
+      expect(mockQueryBuilder.take).toHaveBeenCalledWith(5);
+    });
+
+    it('should sort loans by creation date and ID', async () => {
+      await service.getLoans({
+        page: 1,
+        limit: 10,
+      });
+
+      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith(
+        'loan.createdAt',
+        'DESC',
+      );
+
+      expect(mockQueryBuilder.addOrderBy).toHaveBeenCalledWith(
+        'loan.id',
+        'DESC',
+      );
+    });
+
+    it('should return an empty paginated response when no loans exist', async () => {
+      mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);
+
+      const result = await service.getLoans({
+        page: 1,
+        limit: 10,
+      });
+
+      expect(result).toEqual({
+        data: [],
+        pagination: {
+          page: 1,
+          limit: 10,
+          total: 0,
+          totalPages: 0,
+        },
+      });
+    });
+  });
+
   describe('createLoan', () => {
     const validInput: CreateLoanInput = {
       partnerId: mockLoan.partnerId,
@@ -230,7 +432,7 @@ describe('LoanService', () => {
         .mockResolvedValueOnce(mockLoan)
         .mockResolvedValueOnce([]);
 
-      const result = await service.createLoan(validInput);
+      const result = await service.createLoan(validInput, mockAuditContext);
 
       expect(result).toEqual(expectedLoanResponse);
 
@@ -263,14 +465,31 @@ describe('LoanService', () => {
           amount: 10000000,
         },
       ]);
+
+      expect(mockAuditService.createLog).toHaveBeenCalledWith(
+        {
+          ...mockAuditContext,
+          entityId: mockLoan.id,
+          previousData: null,
+          newData: expect.objectContaining({
+            id: mockLoan.id,
+            amount: mockLoan.amount,
+            status: mockLoan.status,
+          }),
+        },
+        mockManager,
+      );
     });
 
     it('should reject a negative loan amount', async () => {
       await expect(
-        service.createLoan({
-          ...validInput,
-          amount: -100,
-        }),
+        service.createLoan(
+          {
+            ...validInput,
+            amount: -100,
+          },
+          mockAuditContext,
+        ),
       ).rejects.toThrow();
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
@@ -279,7 +498,9 @@ describe('LoanService', () => {
     it('should reject booking when partner does not exist', async () => {
       mockManager.findOne.mockResolvedValue(null);
 
-      await expect(service.createLoan(validInput)).rejects.toThrow('Partner');
+      await expect(
+        service.createLoan(validInput, mockAuditContext),
+      ).rejects.toThrow('Partner');
 
       expect(mockManager.save).not.toHaveBeenCalled();
     });
@@ -290,9 +511,9 @@ describe('LoanService', () => {
         isActive: false,
       });
 
-      await expect(service.createLoan(validInput)).rejects.toThrow(
-        'Partner is inactive',
-      );
+      await expect(
+        service.createLoan(validInput, mockAuditContext),
+      ).rejects.toThrow('Partner is inactive');
 
       expect(mockManager.save).not.toHaveBeenCalled();
     });
@@ -315,19 +536,22 @@ describe('LoanService', () => {
         .mockResolvedValueOnce(mockLoan)
         .mockRejectedValueOnce(new Error('Failed to save lender shares'));
 
-      await expect(service.createLoan(validInput)).rejects.toThrow(
-        'Failed to save lender shares',
-      );
+      await expect(
+        service.createLoan(validInput, mockAuditContext),
+      ).rejects.toThrow('Failed to save lender shares');
 
       expect(mockManager.save).toHaveBeenCalledTimes(2);
     });
 
     it('should reject a blank partner loan reference', async () => {
       await expect(
-        service.createLoan({
-          ...validInput,
-          partnerLoanRef: '',
-        }),
+        service.createLoan(
+          {
+            ...validInput,
+            partnerLoanRef: '',
+          },
+          mockAuditContext,
+        ),
       ).rejects.toThrow();
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
@@ -335,10 +559,13 @@ describe('LoanService', () => {
 
     it('should reject a partner loan reference exceeding 100 characters', async () => {
       await expect(
-        service.createLoan({
-          ...validInput,
-          partnerLoanRef: 'A'.repeat(101),
-        }),
+        service.createLoan(
+          {
+            ...validInput,
+            partnerLoanRef: 'A'.repeat(101),
+          },
+          mockAuditContext,
+        ),
       ).rejects.toThrow();
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
@@ -346,10 +573,13 @@ describe('LoanService', () => {
 
     it('should reject an invalid borrower PAN', async () => {
       await expect(
-        service.createLoan({
-          ...validInput,
-          borrowerPan: 'INVALID',
-        }),
+        service.createLoan(
+          {
+            ...validInput,
+            borrowerPan: 'INVALID',
+          },
+          mockAuditContext,
+        ),
       ).rejects.toThrow();
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
@@ -357,13 +587,47 @@ describe('LoanService', () => {
 
     it('should reject an empty borrower PAN', async () => {
       await expect(
-        service.createLoan({
-          ...validInput,
-          borrowerPan: '',
-        }),
+        service.createLoan(
+          {
+            ...validInput,
+            borrowerPan: '',
+          },
+          mockAuditContext,
+        ),
       ).rejects.toThrow();
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('should propagate an error when audit logging fails', async () => {
+      mockManager.findOne.mockResolvedValue({
+        id: validInput.partnerId,
+        isActive: true,
+      });
+
+      mockAllocationService.split.mockReturnValue({
+        total: 50000000,
+        bank: 40000000,
+        nbfc: 10000000,
+      });
+
+      mockManager.create.mockImplementation((_entity, data) => data);
+
+      mockManager.save
+        .mockResolvedValueOnce(mockLoan)
+        .mockResolvedValueOnce([]);
+
+      mockAuditService.createLog.mockRejectedValue(
+        new Error('Failed to save audit record'),
+      );
+
+      await expect(
+        service.createLoan(validInput, mockAuditContext),
+      ).rejects.toThrow('Failed to save audit record');
+
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(mockManager.save).toHaveBeenCalledTimes(2);
+      expect(mockAuditService.createLog).toHaveBeenCalledTimes(1);
     });
   });
 });

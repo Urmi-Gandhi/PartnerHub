@@ -21,6 +21,10 @@ export const envValidationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
 
   JWT_EXPIRES_IN_SECONDS: Joi.number().integer().positive().default(3600),
+
+  REDIS_HOST: Joi.string().default('127.0.0.1'),
+
+  REDIS_PORT: Joi.number().port().min(1).default(6379),
 })
   .unknown(true)
   .prefs({

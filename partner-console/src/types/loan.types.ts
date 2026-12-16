@@ -27,3 +27,23 @@ export interface ApiErrorResponse {
 }
 
 export type FormStatus = 'idle' | 'submitting' | 'success' | 'error';
+
+export interface GetLoansQuery {
+  page?: number;
+  limit?: number;
+  status?: 'Pending' | 'Disbursed' | 'Completed' | 'Failed';
+  search?: string;
+  partnerId?: string;
+}
+
+export interface LenderContribution {
+  percentage: number;
+  amount: number;
+}
+
+export interface LenderSplitResponse {
+  loanId: string;
+  totalAmount: number;
+  bank: LenderContribution;
+  nbfc: LenderContribution;
+}

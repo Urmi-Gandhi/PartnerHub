@@ -4,6 +4,7 @@ import { AuthContext } from './auth.context';
 import type { User, LoginRequest } from '../types/auth.types';
 import { login as loginApi, getCurrentUser } from '../services/auth.service';
 import { getAccessToken, setAccessToken, removeAccessToken } from '../utils/token';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -12,7 +13,7 @@ interface AuthProviderProps {
 export default function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-
+  const queryClient = useQueryClient();
   /** Restores the authenticated session after page refresh. */
   useEffect(() => {
     let cancelled = false;
@@ -65,6 +66,7 @@ export default function AuthProvider({ children }: AuthProviderProps) {
   /** Clears the authenticated session. */
   function logout(): void {
     removeAccessToken();
+    queryClient.clear();
     setUser(null);
   }
 

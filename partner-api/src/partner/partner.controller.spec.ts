@@ -3,7 +3,10 @@ import { ForbiddenException } from '@nestjs/common';
 import { PartnerController } from './partner.controller.js';
 import { PartnerService } from './partner.service.js';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard.js';
-import type { PartnerRequest } from './interfaces/partner-request.interface.js';
+import type { AuthenticatedPartner } from './interfaces/partner-request.interface.js';
+import { AuditActorType } from '../audit/entities/audit-log.entity.js';
+import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
+import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
 
 describe('PartnerController', () => {
   let controller: PartnerController;
@@ -11,13 +14,10 @@ describe('PartnerController', () => {
   const partnerId = 'b48b8c96-a200-4d87-afe2-6e4125a60cf3';
 
   const otherPartnerId = '11111111-1111-4111-8111-111111111111';
-
-  const request = {
-    partner: {
-      id: partnerId,
-      name: 'Demo Lending Partner',
-    },
-  } as PartnerRequest;
+  const partner: AuthenticatedPartner = {
+    id: partnerId,
+    name: 'Demo Lending Partner',
+  };
 
   const input = {
     partnerId,
@@ -34,6 +34,14 @@ describe('PartnerController', () => {
     getPartnerLoans: vi.fn(),
   };
 
+  const mockAuditContext: AuditContext = {
+    action: 'CREATE_LOAN',
+    entityType: 'Loan',
+    actorType: AuditActorType.PARTNER,
+    actorId: 'b48b8c96-a200-4d87-afe2-6e4125a60cf3',
+    correlationId: '22222222-2222-4222-8222-222222222222',
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
 
@@ -48,6 +56,10 @@ describe('PartnerController', () => {
     })
       .overrideGuard(PartnerApiKeyGuard)
       .useValue({ canActivate: () => true })
+      .overrideInterceptor(PartnerRequestCountInterceptor)
+      .useValue({
+        intercept: vi.fn(),
+      })
       .compile();
 
     controller = module.get<PartnerController>(PartnerController);
@@ -65,17 +77,25 @@ describe('PartnerController', () => {
 
     mockPartnerService.submitLoan.mockResolvedValue(response);
 
-    const result = await controller.submitLoan(input, 'TEST-LN-001', request);
+    const result = await controller.submitLoan(
+      input,
+      'TEST-LN-001',
+      partner,
+      mockAuditContext,
+    );
 
-    expect(mockPartnerService.submitLoan).toHaveBeenCalledWith({
-      partnerId,
-      partnerLoanRef: 'TEST-LN-001',
-      borrowerName: 'Rahul Sharma',
-      borrowerPan: input.borrowerPan,
-      amount: input.amount,
-      interestRate: input.rate,
-      tenure: input.tenure,
-    });
+    expect(mockPartnerService.submitLoan).toHaveBeenCalledWith(
+      {
+        partnerId,
+        partnerLoanRef: 'TEST-LN-001',
+        borrowerName: 'Rahul Sharma',
+        borrowerPan: input.borrowerPan,
+        amount: input.amount,
+        interestRate: input.rate,
+        tenure: input.tenure,
+      },
+      mockAuditContext,
+    );
 
     expect(result).toEqual(response);
   });
@@ -86,7 +106,7 @@ describe('PartnerController', () => {
     );
 
     await expect(
-      controller.submitLoan(input, 'TEST-LN-001', request),
+      controller.submitLoan(input, 'TEST-LN-001', partner, mockAuditContext),
     ).rejects.toThrow('Loan creation failed');
   });
 
@@ -100,7 +120,7 @@ describe('PartnerController', () => {
 
     mockPartnerService.getPartnerLoans.mockResolvedValue(loans);
 
-    const result = await controller.getPartnerLoans(partnerId, request);
+    const result = await controller.getPartnerLoans(partnerId, partner);
 
     expect(mockPartnerService.getPartnerLoans).toHaveBeenCalledWith(partnerId);
 
@@ -109,7 +129,7 @@ describe('PartnerController', () => {
 
   it('should prevent access to another partner loans', async () => {
     await expect(
-      controller.getPartnerLoans(otherPartnerId, request),
+      controller.getPartnerLoans(otherPartnerId, partner),
     ).rejects.toThrow(ForbiddenException);
 
     expect(mockPartnerService.getPartnerLoans).not.toHaveBeenCalled();
@@ -123,7 +143,8 @@ describe('PartnerController', () => {
           partnerId: otherPartnerId,
         },
         'TEST-LN-001',
-        request,
+        partner,
+        mockAuditContext,
       ),
     ).rejects.toThrow(ForbiddenException);
 

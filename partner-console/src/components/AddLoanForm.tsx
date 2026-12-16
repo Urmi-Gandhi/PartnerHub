@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ApiError, createLoan } from '../services/loan.service';
+import { ApiError } from '../services/loan.service';
+import { useCreateLoanMutation } from '../hooks/useCreateLoanMutation';
 import type { FormStatus, LoanResponse } from '../types/loan.types';
 import FieldError from './FieldError';
 
@@ -48,6 +49,7 @@ export default function AddLoanForm({ onLoanCreated, onCancel }: AddLoanFormProp
   const [errors, setErrors] = useState<string[]>([]);
   const [correlationId, setCorrelationId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const createLoanMutation = useCreateLoanMutation();
 
   /** Updates a field and clears its previous validation errors. */
   function updateField(field: FormField, value: string) {
@@ -75,7 +77,7 @@ export default function AddLoanForm({ onLoanCreated, onCancel }: AddLoanFormProp
     setCorrelationId('');
 
     try {
-      const loan = await createLoan({
+      const loan = await createLoanMutation.mutateAsync({
         partnerId: import.meta.env.VITE_PARTNER_ID,
         partnerLoanRef: form.partnerLoanRef,
         borrowerName: form.borrowerName,

@@ -4,14 +4,18 @@ import type {
   CreateLoanInput,
   Loan,
 } from '../loan/interfaces/loan.interface.js';
+import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
 
 @Injectable()
 export class PartnerService {
   constructor(private readonly loanService: LoanService) {}
 
-  /** Submits a partner loan for transactional booking. */
-  async submitLoan(input: CreateLoanInput): Promise<Loan> {
-    return this.loanService.createLoan(input);
+  /** Submits a loan with the authenticated actor's audit context. */
+  async submitLoan(
+    input: CreateLoanInput,
+    auditContext: AuditContext,
+  ): Promise<Loan> {
+    return this.loanService.createLoan(input, auditContext);
   }
 
   /** Retrieves all loans submitted by a partner. */

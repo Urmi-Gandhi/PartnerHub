@@ -1,15 +1,24 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { LoanModule } from '../loan/loan.module.js';
+import { Partner } from './entities/partner.entity.js';
 import { PartnerController } from './partner.controller.js';
 import { PartnerService } from './partner.service.js';
-import { Partner } from './entities/partner.entity.js';
+import { LoanModule } from '../loan/loan.module.js';
 import { ParsePartnerRefPipe } from './pipes/parse-partner-ref.pipe.js';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard.js';
+import { RedisModule } from '../redis/redis.module.js';
+import { PartnerRequestCountService } from './partner-request-count.service.js';
+import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
 
 @Module({
-  imports: [LoanModule, TypeOrmModule.forFeature([Partner])],
+  imports: [LoanModule, RedisModule, TypeOrmModule.forFeature([Partner])],
   controllers: [PartnerController],
-  providers: [PartnerService, ParsePartnerRefPipe, PartnerApiKeyGuard],
+  providers: [
+    PartnerService,
+    ParsePartnerRefPipe,
+    PartnerApiKeyGuard,
+    PartnerRequestCountService,
+    PartnerRequestCountInterceptor,
+  ],
 })
 export class PartnerModule {}
