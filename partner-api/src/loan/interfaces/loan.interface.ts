@@ -1,4 +1,9 @@
-export type LoanStatus = 'Pending' | 'Disbursed' | 'Completed' | 'Failed';
+export type LoanStatus =
+  | 'BOOKED'
+  | 'DISBURSEMENT_PENDING'
+  | 'DISBURSED'
+  | 'DISBURSE_FAILED'
+  | 'COMPLETED';
 
 /** Represents a loan stored in PartnerHub. */
 export interface Loan {

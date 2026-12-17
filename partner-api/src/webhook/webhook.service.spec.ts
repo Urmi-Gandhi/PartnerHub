@@ -1,0 +1,284 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import type { DataSource, EntityManager } from 'typeorm';
+import type { DisbursementService } from '../disbursement/disbursement.service.js';
+import type { PartnerNotificationService } from '../partner/notifications/partner-notification.service.js';
+import type { BankWebhookDto } from './dto/bank-webhook.dto.js';
+import { Loan } from '../loan/entities/loan.entity.js';
+import {
+  WebhookEvent,
+  WebhookEventStatus,
+} from './entities/webhook-event.entity.js';
+import { WebhookService } from './webhook.service.js';
+
+describe('WebhookService', () => {
+  let service: WebhookService;
+  let payload: BankWebhookDto;
+  let webhookEvent: WebhookEvent;
+  let loan: Loan;
+
+  const execute = vi.fn();
+  const findOne = vi.fn();
+  const findLoan = vi.fn();
+  const save = vi.fn();
+  const processDisbursementResult = vi.fn();
+  const sendNotification = vi.fn();
+  const transaction = vi.fn();
+
+  const correlationId = 'test-correlation-id';
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    payload = {
+      id: 'event-001',
+      event: 'disbursement.success',
+      data: {
+        disbursementId: 'disbursement-001',
+        loanId: 'loan-001',
+        amount: 50000000,
+        utr: 'UTR123456789',
+      },
+      createdAt: '2026-12-17T10:00:00.000Z',
+    };
+
+    loan = Object.assign(new Loan(), {
+      id: payload.data.loanId,
+      partnerLoanRef: 'DAY9-TEST-001',
+      amount: payload.data.amount,
+      status: 'DISBURSEMENT_PENDING',
+    });
+
+    webhookEvent = Object.assign(new WebhookEvent(), {
+      id: 'webhook-record-001',
+      eventId: payload.id,
+      eventType: payload.event,
+      payload: structuredClone(payload),
+      status: WebhookEventStatus.PENDING,
+      processedAt: null,
+      failureReason: null,
+    });
+
+    const queryBuilder = {
+      insert: vi.fn().mockReturnThis(),
+      into: vi.fn().mockReturnThis(),
+      values: vi.fn().mockReturnThis(),
+      orIgnore: vi.fn().mockReturnThis(),
+      returning: vi.fn().mockReturnThis(),
+      execute,
+    };
+
+    execute.mockResolvedValue({
+      raw: [{ id: webhookEvent.id }],
+    });
+
+    findOne.mockResolvedValue(webhookEvent);
+    findLoan.mockResolvedValue(loan);
+    sendNotification.mockResolvedValue(true);
+
+    const repository = {
+      createQueryBuilder: vi.fn().mockReturnValue(queryBuilder),
+      findOne,
+      save,
+    };
+
+    const manager = {
+      getRepository: vi.fn().mockReturnValue(repository),
+      findOne: findLoan,
+    } as unknown as EntityManager;
+
+    transaction.mockImplementation(
+      (callback: (manager: EntityManager) => Promise<unknown>) =>
+        callback(manager),
+    );
+
+    service = new WebhookService(
+      { transaction } as unknown as DataSource,
+      {
+        processDisbursementResult,
+      } as unknown as DisbursementService,
+      {
+        sendNotification,
+      } as unknown as PartnerNotificationService,
+    );
+  });
+
+  it('should process a new webhook event', async () => {
+    const result = await service.receiveBankEvent(payload, correlationId);
+
+    expect(result).toEqual({
+      message: 'Webhook event processed successfully',
+      eventId: payload.id,
+      duplicate: false,
+    });
+
+    expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+
+    expect(webhookEvent.processedAt).toBeInstanceOf(Date);
+    expect(save).toHaveBeenCalledWith(webhookEvent);
+    expect(processDisbursementResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('should send a partner notification', async () => {
+    await service.receiveBankEvent(payload, correlationId);
+
+    expect(sendNotification).toHaveBeenCalledWith({
+      id: payload.id,
+      event: payload.event,
+      data: {
+        loanId: loan.id,
+        partnerLoanRef: loan.partnerLoanRef,
+        status: 'DISBURSED',
+        amount: loan.amount,
+        utr: payload.data.utr,
+      },
+      createdAt: payload.createdAt,
+    });
+  });
+
+  it('should send notification only after the transaction completes', async () => {
+    let transactionCompleted = false;
+
+    const originalImplementation = transaction.getMockImplementation();
+
+    transaction.mockImplementation(async (callback) => {
+      if (!originalImplementation) {
+        throw new Error('Missing transaction implementation');
+      }
+
+      const result = await originalImplementation(callback);
+
+      transactionCompleted = true;
+
+      return result;
+    });
+
+    sendNotification.mockImplementation(() => {
+      expect(transactionCompleted).toBe(true);
+      return Promise.resolve(true);
+    });
+
+    await service.receiveBankEvent(payload, correlationId);
+
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('should skip an already processed webhook', async () => {
+    execute.mockResolvedValue({ raw: [] });
+    webhookEvent.status = WebhookEventStatus.PROCESSED;
+
+    const result = await service.receiveBankEvent(payload, correlationId);
+
+    expect(result.duplicate).toBe(true);
+    expect(processDisbursementResult).not.toHaveBeenCalled();
+    expect(sendNotification).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('should process an existing pending webhook', async () => {
+    execute.mockResolvedValue({ raw: [] });
+
+    const result = await service.receiveBankEvent(payload, correlationId);
+
+    expect(result.duplicate).toBe(true);
+    expect(processDisbursementResult).toHaveBeenCalledTimes(1);
+    expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+  });
+
+  it('should reject an existing event ID with modified content', async () => {
+    execute.mockResolvedValue({ raw: [] });
+
+    payload.data.amount = 90000000;
+
+    await expect(
+      service.receiveBankEvent(payload, correlationId),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(processDisbursementResult).not.toHaveBeenCalled();
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('should reject a successful webhook without UTR', async () => {
+    delete payload.data.utr;
+
+    await expect(
+      service.receiveBankEvent(payload, correlationId),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('should reject a failed webhook without FAILED status', async () => {
+    payload.event = 'disbursement.failed';
+    delete payload.data.utr;
+
+    await expect(
+      service.receiveBankEvent(payload, correlationId),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('should send a failed disbursement notification', async () => {
+    payload.event = 'disbursement.failed';
+    delete payload.data.utr;
+    payload.data.status = 'FAILED';
+
+    webhookEvent.eventType = payload.event;
+    webhookEvent.payload = structuredClone(JSON.parse(JSON.stringify(payload)));
+
+    await service.receiveBankEvent(payload, correlationId);
+
+    expect(sendNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'disbursement.failed',
+        data: expect.objectContaining({
+          status: 'DISBURSE_FAILED',
+          utr: null,
+        }),
+      }),
+    );
+  });
+
+  it('should not notify again for a terminal loan', async () => {
+    loan.status = 'DISBURSED';
+
+    await service.receiveBankEvent(payload, correlationId);
+
+    expect(processDisbursementResult).toHaveBeenCalledTimes(1);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('should not notify when disbursement processing fails', async () => {
+    processDisbursementResult.mockRejectedValue(
+      new Error('Disbursement processing failed'),
+    );
+
+    await expect(
+      service.receiveBankEvent(payload, correlationId),
+    ).rejects.toThrow('Disbursement processing failed');
+
+    expect(save).not.toHaveBeenCalled();
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('should not notify when the transaction fails', async () => {
+    transaction.mockRejectedValue(new Error('Database transaction failed'));
+
+    await expect(
+      service.receiveBankEvent(payload, correlationId),
+    ).rejects.toThrow('Database transaction failed');
+
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('should preserve webhook success when notification delivery fails', async () => {
+    sendNotification.mockResolvedValue(false);
+
+    const result = await service.receiveBankEvent(payload, correlationId);
+
+    expect(result.message).toBe('Webhook event processed successfully');
+
+    expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+  });
+});

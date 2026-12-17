@@ -21,6 +21,7 @@ import type { AuditContext } from '../audit/interfaces/audit-context.interface.j
 import { createLoanAuditSnapshot } from '../audit/utils/audit-snapshot.util.js';
 import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 import type { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
+import { DisbursementService } from '../disbursement/disbursement.service.js';
 
 @Injectable()
 export class LoanService {
@@ -51,16 +52,18 @@ export class LoanService {
     private readonly dataSource: DataSource,
 
     private readonly auditService: AuditService,
+
+    private readonly disbursementService: DisbursementService,
   ) {}
 
-  /** Books a loan and its lender contributions in a single transaction. */
+  /** Books a loan atomically and initiates bank disbursement. */
   async createLoan(
     input: CreateLoanInput,
     auditContext: AuditContext,
   ): Promise<Loan> {
     this.validateLoanInput(input);
 
-    return this.dataSource.transaction(async (manager) => {
+    const booking = await this.dataSource.transaction(async (manager) => {
       const partner = await manager.findOne(Partner, {
         where: { id: input.partnerId },
       });
@@ -77,7 +80,7 @@ export class LoanService {
 
       const loan = manager.create(LoanEntity, {
         ...input,
-        status: 'Pending',
+        status: 'BOOKED',
       });
 
       const savedLoan = await manager.save(LoanEntity, loan);
@@ -98,6 +101,12 @@ export class LoanService {
 
       await manager.save(LenderShare, [bankShare, nbfcShare]);
 
+      const disbursement = await this.disbursementService.createDisbursement(
+        savedLoan.id,
+        savedLoan.amount,
+        manager,
+      );
+
       const loanResponse = this.toLoanResponse(savedLoan);
 
       await this.auditService.createLog(
@@ -110,8 +119,26 @@ export class LoanService {
         manager,
       );
 
-      return loanResponse;
+      return {
+        loan: loanResponse,
+        disbursement,
+      };
     });
+
+    await this.disbursementService.initiateDisbursement(
+      booking.disbursement,
+      auditContext.correlationId,
+    );
+
+    const updatedLoan = await this.getLoanById(booking.loan.id);
+
+    if (!updatedLoan) {
+      throw new InternalServerErrorException(
+        'Booked loan could not be retrieved',
+      );
+    }
+
+    return updatedLoan;
   }
 
   /** Validates loan booking input before database operations. */

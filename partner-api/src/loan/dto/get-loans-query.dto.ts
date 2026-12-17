@@ -25,7 +25,13 @@ export class GetLoansQueryDto {
   limit: number = 10;
 
   @IsOptional()
-  @IsIn(['Pending', 'Disbursed', 'Completed', 'Failed'])
+  @IsIn([
+    'BOOKED',
+    'DISBURSEMENT_PENDING',
+    'DISBURSED',
+    'DISBURSE_FAILED',
+    'COMPLETED',
+  ])
   status?: LoanStatus;
 
   @IsOptional()

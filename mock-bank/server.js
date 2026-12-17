@@ -2,10 +2,10 @@ import { createServer } from 'node:http';
 import { randomUUID, createHmac } from 'node:crypto';
 
 const PORT = 4000;
-const WEBHOOK_URL = process.env.WEBHOOK_URL || 'http://localhost:5000/webhooks';
+const WEBHOOK_URL = process.env.WEBHOOK_URL || 'http://localhost:3000/webhooks/bank';
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'partnerhub-local-secret';
 
-const disbursementRequests = [];
+const disbursementRequests = new Map();
 const upiCollectRequests = [];
 
 /**
@@ -130,26 +130,95 @@ async function handleRequest(req, res) {
     try {
       const body = await getRequestBody(req);
 
-      // Store the incoming request in memory.
-      disbursementRequests.push(body);
+      const { disbursementId, loanId, amount } = body ?? {};
 
-      // Process the disbursement asynchronously.
-      processDisbursement(body).catch((error) => {
+      // Validate the required disbursement fields.
+      if (
+        typeof disbursementId !== 'string' ||
+        !disbursementId.trim() ||
+        typeof loanId !== 'string' ||
+        !loanId.trim() ||
+        !Number.isSafeInteger(amount) ||
+        amount <= 0
+      ) {
+        res.writeHead(400, {
+          'Content-Type': 'application/json',
+        });
+
+        res.end(
+          JSON.stringify({
+            message: 'Invalid disbursement request',
+          }),
+        );
+
+        return;
+      }
+
+      const existingRequest = disbursementRequests.get(disbursementId);
+
+      // Prevent duplicate disbursement processing.
+      if (existingRequest) {
+        if (existingRequest.loanId !== loanId || existingRequest.amount !== amount) {
+          res.writeHead(409, {
+            'Content-Type': 'application/json',
+          });
+
+          res.end(
+            JSON.stringify({
+              message: 'Disbursement ID already used with different data',
+            }),
+          );
+
+          return;
+        }
+
+        console.log(`Duplicate disbursement request: ${disbursementId}`);
+
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+        });
+
+        res.end(
+          JSON.stringify({
+            message: 'Disbursement request already received',
+            data: existingRequest,
+          }),
+        );
+
+        return;
+      }
+
+      // Store the request before starting bank processing.
+      const request = { disbursementId, loanId, amount };
+
+      disbursementRequests.set(disbursementId, request);
+
+      console.log(`Processing disbursement: ${disbursementId}`);
+
+      processDisbursement(request).catch((error) => {
         console.error('Disbursement processing failed:', error);
       });
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+      });
+
       res.end(
         JSON.stringify({
           message: 'Disbursement request received',
-          data: body,
+          data: request,
         }),
       );
     } catch (error) {
       console.error(error);
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+
+      res.writeHead(400, {
+        'Content-Type': 'application/json',
+      });
+
       res.end(JSON.stringify({ message: 'Invalid JSON body' }));
     }
+
     return;
   }
 

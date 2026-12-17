@@ -8,6 +8,7 @@ import { LenderShare } from './entities/lender-share.entity.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { ParsePartnerRefPipe } from '../partner/pipes/parse-partner-ref.pipe.js';
 import { AuditModule } from '../audit/audit.module.js';
+import { DisbursementModule } from '../disbursement/disbursement.module.js';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { AuditModule } from '../audit/audit.module.js';
     TypeOrmModule.forFeature([Loan, LenderShare]),
     AuthModule,
     AuditModule,
+    DisbursementModule,
   ],
   providers: [LoanService, ParsePartnerRefPipe],
   exports: [LoanService],

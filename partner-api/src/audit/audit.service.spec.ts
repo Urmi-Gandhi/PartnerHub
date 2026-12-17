@@ -43,7 +43,7 @@ describe('AuditService', () => {
       previousData: null,
       newData: {
         amount: 50000000,
-        status: 'Pending',
+        status: 'BOOKED',
       },
       correlationId: '22222222-2222-4222-8222-222222222222',
     };
@@ -76,7 +76,7 @@ describe('AuditService', () => {
       previousData: null,
       newData: {
         amount: 50000000,
-        status: 'Pending',
+        status: 'BOOKED',
       },
       correlationId: '22222222-2222-4222-8222-222222222222',
     };
@@ -120,7 +120,7 @@ describe('AuditService', () => {
       actorType: AuditActorType.SYSTEM,
       actorId: null,
       previousData: null,
-      newData: { status: 'Pending' },
+      newData: { status: 'BOOKED' },
       correlationId: null,
     };
 

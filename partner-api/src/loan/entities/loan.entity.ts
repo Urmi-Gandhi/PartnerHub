@@ -86,8 +86,14 @@ export class Loan {
 
   @Column({
     type: 'enum',
-    enum: ['Pending', 'Disbursed', 'Completed', 'Failed'],
-    default: 'Pending',
+    enum: [
+      'BOOKED',
+      'DISBURSEMENT_PENDING',
+      'DISBURSED',
+      'DISBURSE_FAILED',
+      'COMPLETED',
+    ],
+    default: 'BOOKED',
   })
   status!: LoanStatus;
 

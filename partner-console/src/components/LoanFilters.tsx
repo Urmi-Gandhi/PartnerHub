@@ -40,11 +40,12 @@ export default function LoanFilters({
           value={status}
           onChange={(event) => onStatusChange(event.target.value as LoanStatusFilter)}
         >
-          <option value="All">All statuses</option>
-          <option value="Pending">Pending</option>
-          <option value="Disbursed">Disbursed</option>
-          <option value="Completed">Completed</option>
-          <option value="Failed">Failed</option>
+          <option value="All">All</option>
+          <option value="BOOKED">Booked</option>
+          <option value="DISBURSEMENT_PENDING">Disbursement Pending</option>
+          <option value="DISBURSED">Disbursed</option>
+          <option value="DISBURSE_FAILED">Disbursement Failed</option>
+          <option value="COMPLETED">Completed</option>
         </select>
       </div>
 

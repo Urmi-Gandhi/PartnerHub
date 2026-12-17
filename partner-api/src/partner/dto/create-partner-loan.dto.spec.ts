@@ -68,7 +68,7 @@ describe('CreatePartnerLoanDto', () => {
   it('should reject unexpected properties', async () => {
     const errors = await validateInput({
       ...validInput,
-      status: 'Disbursed',
+      status: 'DISBURSED',
     });
 
     expect(errors.some((error) => error.property === 'status')).toBe(true);

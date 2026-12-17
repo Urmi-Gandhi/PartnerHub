@@ -11,6 +11,7 @@ import { AuditActorType } from '../audit/entities/audit-log.entity.js';
 import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
 import { Brackets } from 'typeorm';
 import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
+import { DisbursementService } from '../disbursement/disbursement.service.js';
 
 describe('LoanService', () => {
   let service: LoanService;
@@ -50,7 +51,7 @@ describe('LoanService', () => {
     amount: 50000000,
     interestRate: 12,
     tenure: 24,
-    status: 'Pending',
+    status: 'BOOKED',
     createdAt: new Date('2026-12-08T09:30:00.000Z'),
     partnerLoanRef: 'PARTNER-LN-001',
     borrowerPan: 'ABCDE1234F',
@@ -70,6 +71,11 @@ describe('LoanService', () => {
 
   const mockAuditService = {
     createLog: vi.fn(),
+  };
+
+  const mockDisbursementService = {
+    createDisbursement: vi.fn(),
+    initiateDisbursement: vi.fn(),
   };
 
   const mockAuditContext: AuditContext = {
@@ -111,6 +117,10 @@ describe('LoanService', () => {
         {
           provide: AuditService,
           useValue: mockAuditService,
+        },
+        {
+          provide: DisbursementService,
+          useValue: mockDisbursementService,
         },
       ],
     }).compile();
@@ -288,12 +298,12 @@ describe('LoanService', () => {
       await service.getLoans({
         page: 1,
         limit: 10,
-        status: 'Pending',
+        status: 'BOOKED',
       });
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
         'loan.status = :status',
-        { status: 'Pending' },
+        { status: 'BOOKED' },
       );
     });
 
@@ -336,7 +346,7 @@ describe('LoanService', () => {
       await service.getLoans({
         page: 1,
         limit: 5,
-        status: 'Pending',
+        status: 'BOOKED',
         partnerId: mockLoan.partnerId,
         search: 'Rahul',
       });
@@ -345,7 +355,7 @@ describe('LoanService', () => {
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
         'loan.status = :status',
-        { status: 'Pending' },
+        { status: 'BOOKED' },
       );
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
@@ -414,7 +424,7 @@ describe('LoanService', () => {
       );
     });
 
-    it('should book a loan and both lender shares', async () => {
+    it('should book a loan, lender shares and disbursement', async () => {
       mockManager.findOne.mockResolvedValue({
         id: validInput.partnerId,
         isActive: true,
@@ -432,9 +442,41 @@ describe('LoanService', () => {
         .mockResolvedValueOnce(mockLoan)
         .mockResolvedValueOnce([]);
 
+      const mockDisbursement = {
+        id: '33333333-3333-4333-8333-333333333333',
+        loanId: mockLoan.id,
+        amount: mockLoan.amount,
+        status: 'Pending',
+      };
+
+      mockDisbursementService.createDisbursement.mockResolvedValue(
+        mockDisbursement,
+      );
+
+      mockDisbursementService.initiateDisbursement.mockResolvedValue(undefined);
+
+      mockLoanRepository.findOne.mockResolvedValue({
+        ...mockLoan,
+        status: 'DISBURSEMENT_PENDING',
+      });
+
       const result = await service.createLoan(validInput, mockAuditContext);
 
-      expect(result).toEqual(expectedLoanResponse);
+      expect(result).toEqual({
+        ...expectedLoanResponse,
+        status: 'DISBURSEMENT_PENDING',
+      });
+
+      expect(
+        mockDisbursementService.initiateDisbursement,
+      ).toHaveBeenCalledExactlyOnceWith(
+        mockDisbursement,
+        mockAuditContext.correlationId,
+      );
+
+      expect(mockLoanRepository.findOne).toHaveBeenCalledWith({
+        where: { id: mockLoan.id },
+      });
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
 
@@ -448,7 +490,7 @@ describe('LoanService', () => {
 
       expect(mockManager.save).toHaveBeenNthCalledWith(1, LoanEntity, {
         ...validInput,
-        status: 'Pending',
+        status: 'BOOKED',
       });
 
       expect(mockManager.save).toHaveBeenNthCalledWith(2, LenderShare, [
@@ -465,6 +507,16 @@ describe('LoanService', () => {
           amount: 10000000,
         },
       ]);
+
+      expect(mockDisbursementService.createDisbursement).toHaveBeenCalledTimes(
+        1,
+      );
+
+      expect(mockDisbursementService.createDisbursement).toHaveBeenCalledWith(
+        mockLoan.id,
+        mockLoan.amount,
+        mockManager,
+      );
 
       expect(mockAuditService.createLog).toHaveBeenCalledWith(
         {
@@ -628,6 +680,49 @@ describe('LoanService', () => {
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
       expect(mockManager.save).toHaveBeenCalledTimes(2);
       expect(mockAuditService.createLog).toHaveBeenCalledTimes(1);
+
+      expect(
+        mockDisbursementService.initiateDisbursement,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should propagate an error when disbursement creation fails', async () => {
+      mockManager.findOne.mockResolvedValue({
+        id: validInput.partnerId,
+        isActive: true,
+      });
+
+      mockAllocationService.split.mockReturnValue({
+        total: 50000000,
+        bank: 40000000,
+        nbfc: 10000000,
+      });
+
+      mockManager.create.mockImplementation((_entity, data) => data);
+
+      mockManager.save
+        .mockResolvedValueOnce(mockLoan)
+        .mockResolvedValueOnce([]);
+
+      mockDisbursementService.createDisbursement.mockRejectedValue(
+        new Error('Failed to create disbursement'),
+      );
+
+      await expect(
+        service.createLoan(validInput, mockAuditContext),
+      ).rejects.toThrow('Failed to create disbursement');
+
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+
+      expect(mockDisbursementService.createDisbursement).toHaveBeenCalledTimes(
+        1,
+      );
+
+      expect(mockAuditService.createLog).not.toHaveBeenCalled();
+
+      expect(
+        mockDisbursementService.initiateDisbursement,
+      ).not.toHaveBeenCalled();
     });
   });
 });

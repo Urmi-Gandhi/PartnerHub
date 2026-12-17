@@ -50,14 +50,17 @@ describe('GetLoansQueryDto', () => {
     },
   );
 
-  it.each(['Pending', 'Disbursed', 'Completed', 'Failed'])(
-    'should accept valid loan status: %s',
-    async (status) => {
-      const { errors } = await validateQuery({ status });
+  it.each([
+    'BOOKED',
+    'DISBURSEMENT_PENDING',
+    'DISBURSED',
+    'DISBURSE_FAILED',
+    'COMPLETED',
+  ])('should accept valid loan status: %s', async (status) => {
+    const { errors } = await validateQuery({ status });
 
-      expect(errors).toHaveLength(0);
-    },
-  );
+    expect(errors).toHaveLength(0);
+  });
 
   it('should reject an invalid loan status', async () => {
     const { errors } = await validateQuery({
@@ -103,7 +106,7 @@ describe('GetLoansQueryDto', () => {
     const { errors } = await validateQuery({
       page: '2',
       limit: '5',
-      status: 'Pending',
+      status: 'BOOKED',
       search: 'Rahul',
       partnerId: 'b48b8c96-a200-4d87-afe2-6e4125a60cf3',
     });

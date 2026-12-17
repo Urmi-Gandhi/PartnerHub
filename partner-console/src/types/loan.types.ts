@@ -16,7 +16,7 @@ export interface LoanResponse {
   amount: number;
   interestRate: number;
   tenure: number;
-  status: 'Pending' | 'Disbursed' | 'Completed' | 'Failed';
+  status: LoanStatus;
   createdAt: string;
 }
 
@@ -31,7 +31,7 @@ export type FormStatus = 'idle' | 'submitting' | 'success' | 'error';
 export interface GetLoansQuery {
   page?: number;
   limit?: number;
-  status?: 'Pending' | 'Disbursed' | 'Completed' | 'Failed';
+  status?: LoanStatus;
   search?: string;
   partnerId?: string;
 }
@@ -47,3 +47,6 @@ export interface LenderSplitResponse {
   bank: LenderContribution;
   nbfc: LenderContribution;
 }
+
+export type LoanStatus =
+  'BOOKED' | 'DISBURSEMENT_PENDING' | 'DISBURSED' | 'DISBURSE_FAILED' | 'COMPLETED';

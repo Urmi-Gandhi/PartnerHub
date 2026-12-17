@@ -72,7 +72,7 @@ describe('PartnerController', () => {
   it('should map the DTO to the loan service input', async () => {
     const response = {
       id: 'loan-1',
-      status: 'Pending',
+      status: 'BOOKED',
     };
 
     mockPartnerService.submitLoan.mockResolvedValue(response);

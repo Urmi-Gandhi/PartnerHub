@@ -63,7 +63,7 @@ describe('LoanController', () => {
 
     const response = {
       id: 'loan-1',
-      status: 'Pending',
+      status: 'BOOKED',
     };
 
     mockLoanService.createLoan.mockResolvedValue(response);
@@ -118,7 +118,7 @@ describe('LoanController', () => {
     const query: GetLoansQueryDto = {
       page: 1,
       limit: 5,
-      status: 'Pending',
+      status: 'BOOKED',
       search: 'Rahul',
       partnerId: 'b48b8c96-a200-4d87-afe2-6e4125a60cf3',
     };
