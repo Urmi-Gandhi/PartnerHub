@@ -14,7 +14,7 @@ export const createLoanSchema = Joi.object({
     .max(Number.MAX_SAFE_INTEGER)
     .required(),
   interestRate: Joi.number().min(0).max(999.99).precision(2).required(),
-  tenure: Joi.number().integer().positive().max(2147483647).required(),
+  tenure: Joi.number().integer().positive().max(600).required(),
 })
   .required()
   .prefs({

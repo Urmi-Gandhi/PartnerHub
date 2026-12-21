@@ -6,7 +6,8 @@ const WEBHOOK_URL = process.env.WEBHOOK_URL || 'http://localhost:3000/webhooks/b
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'partnerhub-local-secret';
 
 const disbursementRequests = new Map();
-const upiCollectRequests = [];
+const upiCollectRequests = new Map();
+const paymentRequests = new Map();
 
 /**
  * Generates an HMAC-SHA256 signature for a webhook payload.
@@ -94,23 +95,25 @@ async function processDisbursement(request) {
   }
 }
 
-/**
- * Simulates UPI payment processing and sends the result.
- */
-async function processUpiPayment(request) {
+/** Simulates bank payment processing and sends the result. */
+async function processPayment(request) {
   await delay(getRandomDelay());
 
-  if (isSuccessful()) {
-    await sendWebhook('payment.received', {
-      ...request,
-      status: 'SUCCESS',
-    });
-  } else {
-    await sendWebhook('payment.failed', {
-      ...request,
-      status: 'FAILED',
-    });
-  }
+  const successful = isSuccessful();
+
+  const result = {
+    collectionId: request.collectionId,
+    emiId: request.emiId,
+    loanId: request.loanId,
+    amount: request.amount,
+    paymentMethod: request.paymentMethod,
+    transactionReference: request.transactionReference,
+    status: successful ? 'SUCCESS' : 'FAILED',
+  };
+
+  request.status = result.status;
+
+  await sendWebhook(successful ? 'payment.received' : 'payment.failed', result);
 }
 
 /** Reads and parses the incoming JSON request body. */
@@ -122,6 +125,135 @@ async function getRequestBody(req) {
   }
 
   return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+/** Generates a mock UPI Intent payment link. */
+function generateUpiPaymentLink(request) {
+  const amount = BigInt(request.amount);
+
+  const amountInRupees = `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`;
+
+  const params = new URLSearchParams({
+    pa: 'partnerhub@mock',
+    pn: 'PartnerHub',
+    am: amountInRupees,
+    cu: 'INR',
+    tr: request.reference,
+    tn: 'EMI Repayment',
+  });
+
+  return `upi://pay?${params.toString()}`;
+}
+
+/** Validates and accepts a simulated borrower payment. */
+async function handlePaymentRequest(req, res, paymentMethod) {
+  const respond = (status, body) => {
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+    });
+
+    return res.end(JSON.stringify(body));
+  };
+
+  let body;
+
+  try {
+    body = await getRequestBody(req);
+  } catch {
+    return respond(400, {
+      message: 'Invalid JSON body',
+    });
+  }
+
+  const { collectionId, emiId, loanId, amount, transactionReference } = body ?? {};
+
+  const requiredFields = [collectionId, emiId, loanId, transactionReference];
+
+  if (
+    requiredFields.some((value) => typeof value !== 'string' || !value.trim()) ||
+    transactionReference.length > 100 ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0
+  ) {
+    return respond(400, {
+      message: 'Invalid payment request',
+    });
+  }
+
+  const existing = paymentRequests.get(transactionReference);
+
+  if (existing) {
+    if (
+      existing.collectionId !== collectionId ||
+      existing.emiId !== emiId ||
+      existing.loanId !== loanId ||
+      existing.amount !== amount ||
+      existing.paymentMethod !== paymentMethod
+    ) {
+      return respond(409, {
+        message: 'Conflicting payment request',
+      });
+    }
+
+    return respond(200, {
+      message: 'Payment request already received',
+      data: existing,
+    });
+  }
+
+  if (paymentMethod === 'UPI') {
+    const collection = upiCollectRequests.get(collectionId);
+
+    if (!collection) {
+      return respond(404, {
+        message: 'UPI collection not found',
+      });
+    }
+
+    if (collection.emiId !== emiId || collection.loanId !== loanId) {
+      return respond(409, {
+        message: 'Payment does not match UPI collection',
+      });
+    }
+
+    const reservedAmount = [...paymentRequests.values()]
+      .filter(
+        (payment) =>
+          payment.collectionId === collectionId &&
+          payment.paymentMethod === 'UPI' &&
+          payment.status !== 'FAILED',
+      )
+      .reduce((total, payment) => total + payment.amount, 0);
+
+    if (amount > collection.amount - reservedAmount) {
+      return respond(400, {
+        message: 'Payment exceeds remaining collection amount',
+      });
+    }
+  }
+
+  const request = {
+    collectionId,
+    emiId,
+    loanId,
+    amount,
+    paymentMethod,
+    transactionReference,
+    status: 'PENDING',
+  };
+
+  paymentRequests.set(transactionReference, request);
+
+  console.log(`Processing ${paymentMethod} payment: ${transactionReference}`);
+
+  processPayment(request).catch((error) => {
+    console.error('Payment processing failed:', error);
+  });
+
+  return respond(200, {
+    message: 'Payment request received',
+    data: request,
+  });
 }
 
 /** Handles incoming HTTP requests. */
@@ -223,30 +355,107 @@ async function handleRequest(req, res) {
   }
 
   if (req.method === 'POST' && req.url === '/upi/collect-links') {
-    try {
-      const body = await getRequestBody(req);
-      upiCollectRequests.push(body);
+    const body = await getRequestBody(req);
 
-      // Process the UPI payment asynchronously.
-      processUpiPayment(body).catch((error) => {
-        console.error('UPI payment processing failed:', error);
+    const { collectionId, emiId, loanId, amount, reference } = body ?? {};
+
+    if (
+      typeof collectionId !== 'string' ||
+      !collectionId.trim() ||
+      typeof emiId !== 'string' ||
+      !emiId.trim() ||
+      typeof loanId !== 'string' ||
+      !loanId.trim() ||
+      typeof reference !== 'string' ||
+      !reference.trim() ||
+      !Number.isSafeInteger(amount) ||
+      amount <= 0
+    ) {
+      res.writeHead(400, {
+        'Content-Type': 'application/json',
       });
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
+      return res.end(
         JSON.stringify({
-          message: 'UPI collect-link request received',
-          data: body,
+          message: 'Invalid UPI collection request',
         }),
       );
-    } catch (error) {
-      console.error(error);
-
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ message: 'Invalid JSON body' }));
     }
 
-    return;
+    const existing = upiCollectRequests.get(collectionId);
+
+    if (existing) {
+      if (
+        existing.emiId !== emiId ||
+        existing.loanId !== loanId ||
+        existing.amount !== amount ||
+        existing.reference !== reference
+      ) {
+        res.writeHead(409, {
+          'Content-Type': 'application/json',
+        });
+
+        return res.end(
+          JSON.stringify({
+            message: 'Conflicting collection request',
+          }),
+        );
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+      });
+
+      return res.end(
+        JSON.stringify({
+          message: 'Existing UPI collection link',
+          data: {
+            collectionId,
+            reference,
+            paymentLink: existing.paymentLink,
+          },
+        }),
+      );
+    }
+
+    const paymentLink = generateUpiPaymentLink({
+      amount,
+      reference,
+    });
+
+    upiCollectRequests.set(collectionId, {
+      collectionId,
+      emiId,
+      loanId,
+      amount,
+      reference,
+      paymentLink,
+    });
+
+    console.log(`UPI collection link created: ${collectionId}`);
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+    });
+
+    return res.end(
+      JSON.stringify({
+        message: 'UPI collection link created',
+        data: {
+          collectionId,
+          reference,
+          paymentLink,
+        },
+      }),
+    );
+  }
+
+  if (req.method === 'POST' && req.url === '/upi/payments') {
+    return handlePaymentRequest(req, res, 'UPI');
+  }
+
+  if (req.method === 'POST' && req.url === '/neft/payments') {
+    return handlePaymentRequest(req, res, 'AutoNEFT');
   }
 
   res.writeHead(404, { 'Content-Type': 'application/json' });

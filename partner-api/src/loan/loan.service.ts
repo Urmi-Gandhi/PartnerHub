@@ -22,6 +22,7 @@ import { createLoanAuditSnapshot } from '../audit/utils/audit-snapshot.util.js';
 import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 import type { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
 import { DisbursementService } from '../disbursement/disbursement.service.js';
+import { EmiCalculatorService } from '../repayment/emi/emi-calculator.service.js';
 
 @Injectable()
 export class LoanService {
@@ -54,6 +55,8 @@ export class LoanService {
     private readonly auditService: AuditService,
 
     private readonly disbursementService: DisbursementService,
+
+    private readonly emiCalculatorService: EmiCalculatorService,
   ) {}
 
   /** Books a loan atomically and initiates bank disbursement. */
@@ -62,6 +65,13 @@ export class LoanService {
     auditContext: AuditContext,
   ): Promise<Loan> {
     this.validateLoanInput(input);
+
+    this.emiCalculatorService.validateSchedule({
+      principal: input.amount,
+      annualInterestRate: input.interestRate,
+      tenure: input.tenure,
+      disbursedAt: new Date(),
+    });
 
     const booking = await this.dataSource.transaction(async (manager) => {
       const partner = await manager.findOne(Partner, {

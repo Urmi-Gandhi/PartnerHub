@@ -19,6 +19,7 @@ import { FinanceModule } from './finance/finance.module.js';
 
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware.js';
 import { RedisModule } from './redis/redis.module.js';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { RedisModule } from './redis/redis.module.js';
     AuthModule,
     FinanceModule,
     RedisModule,
+    ScheduleModule.forRoot(),
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -6,11 +6,13 @@ import { Disbursement } from './entities/disbursement.entity.js';
 import { DisbursementAdapter } from './adapters/disbursement.adapter.js';
 import { DisbursementService } from './disbursement.service.js';
 import { AuditModule } from '../audit/audit.module.js';
+import { RepaymentModule } from '../repayment/repayment.module.js';
 
 @Module({
   imports: [
     ConfigModule,
     AuditModule,
+    RepaymentModule,
     TypeOrmModule.forFeature([Disbursement]),
 
     HttpModule.registerAsync({

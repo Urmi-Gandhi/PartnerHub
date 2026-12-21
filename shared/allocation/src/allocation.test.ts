@@ -66,6 +66,20 @@ describe('allocatePayment', () => {
       }),
     );
   });
+
+  it('should accurately allocate maximum safe integer amount', () => {
+    const result = allocatePayment({
+      paymentAmount: Number.MAX_SAFE_INTEGER,
+      outstandingPenalty: 0,
+      outstandingInterest: 0,
+      outstandingPrincipal: Number.MAX_SAFE_INTEGER,
+    });
+
+    assert.equal(result.principal.bank, 7205759403792792);
+    assert.equal(result.principal.nbfc, 1801439850948199);
+    assert.equal(result.totalAllocated, Number.MAX_SAFE_INTEGER);
+    assert.equal(result.unallocatedAmount, 0);
+  });
 });
 
 describe('splitBetweenLenders', () => {
@@ -91,5 +105,13 @@ describe('splitBetweenLenders', () => {
 
   it('should reject fractional paise', () => {
     assert.throws(() => splitBetweenLenders(100.5));
+  });
+
+  it('should accurately split maximum safe integer amount', () => {
+    assert.deepEqual(splitBetweenLenders(Number.MAX_SAFE_INTEGER), {
+      total: Number.MAX_SAFE_INTEGER,
+      bank: 7205759403792792,
+      nbfc: 1801439850948199,
+    });
   });
 });

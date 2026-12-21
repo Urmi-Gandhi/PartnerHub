@@ -14,6 +14,7 @@ import {
   DisbursementStatus,
 } from './entities/disbursement.entity.js';
 import { DisbursementService } from './disbursement.service.js';
+import type { EmiService } from '../repayment/emi/emi.service.js';
 
 describe('DisbursementService - Bank Result Processing', () => {
   let service: DisbursementService;
@@ -27,6 +28,10 @@ describe('DisbursementService - Bank Result Processing', () => {
   const createLog = vi.fn();
 
   const correlationId = 'test-correlation-id';
+
+  const mockEmiService = {
+    createSchedule: vi.fn(),
+  };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -70,6 +75,7 @@ describe('DisbursementService - Bank Result Processing', () => {
       {} as DataSource,
       {} as DisbursementAdapter,
       { createLog } as unknown as AuditService,
+      mockEmiService as unknown as EmiService,
     );
   });
 

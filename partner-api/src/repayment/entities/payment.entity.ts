@@ -9,17 +9,17 @@ import {
 } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { Loan } from '../../loan/entities/loan.entity.js';
-
-export enum PaymentMethod {
-  UPI = 'UPI',
-  AUTO_NEFT = 'AutoNEFT',
-}
+import { Emi } from './emi.entity.js';
+import { Collection } from './collection.entity.js';
+import { PaymentMethod } from '../enums/payment-method.enum.js';
 
 export enum PaymentStatus {
   PENDING = 'Pending',
   SUCCESS = 'Success',
   FAILED = 'Failed',
 }
+
+export { PaymentMethod };
 
 /** Represents a borrower repayment against a loan. */
 @Entity('payments')
@@ -33,6 +33,28 @@ export class Payment {
   @ManyToOne(() => Loan, { nullable: false })
   @JoinColumn({ name: 'loan_id' })
   loan!: Relation<Loan>;
+
+  @Column({
+    name: 'emi_id',
+    type: 'uuid',
+    nullable: true,
+  })
+  emiId!: string | null;
+
+  @ManyToOne(() => Emi, { nullable: true })
+  @JoinColumn({ name: 'emi_id' })
+  emi!: Relation<Emi> | null;
+
+  @Column({
+    name: 'collection_id',
+    type: 'uuid',
+    nullable: true,
+  })
+  collectionId!: string | null;
+
+  @ManyToOne(() => Collection, { nullable: true })
+  @JoinColumn({ name: 'collection_id' })
+  collection!: Relation<Collection> | null;
 
   /** Payment amount in paise. */
   @Column({

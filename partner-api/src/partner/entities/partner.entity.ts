@@ -22,6 +22,14 @@ export class Partner {
   })
   isActive!: boolean;
 
+  /** Determines whether the partner supports UPI collections. */
+  @Column({
+    name: 'supports_upi',
+    type: 'boolean',
+    default: true,
+  })
+  supportsUpi!: boolean;
+
   @Column({
     name: 'api_key_hash',
     type: 'varchar',

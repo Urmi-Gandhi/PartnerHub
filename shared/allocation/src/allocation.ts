@@ -32,7 +32,7 @@ export function splitBetweenLenders(amount: number): ComponentAllocation {
     throw new Error('Amount must be a non-negative integer.');
   }
 
-  const bank = Math.floor(amount * 0.8);
+  const bank = Number((BigInt(amount) * 4n) / 5n);
 
   return {
     total: amount,

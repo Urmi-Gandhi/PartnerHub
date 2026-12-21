@@ -8,6 +8,7 @@ import {
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { DisbursementAdapter } from './adapters/disbursement.adapter.js';
 import { AuditService } from '../audit/audit.service.js';
+import { EmiService } from '../repayment/emi/emi.service.js';
 
 describe('DisbursementService', () => {
   let service: DisbursementService;
@@ -42,6 +43,10 @@ describe('DisbursementService', () => {
     createLog: vi.fn(),
   };
 
+  const mockEmiService = {
+    createSchedule: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.resetAllMocks();
 
@@ -59,6 +64,10 @@ describe('DisbursementService', () => {
         {
           provide: AuditService,
           useValue: mockAuditService,
+        },
+        {
+          provide: EmiService,
+          useValue: mockEmiService,
         },
       ],
     }).compile();

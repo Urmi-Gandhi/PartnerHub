@@ -8,9 +8,10 @@ import {
   Req,
 } from '@nestjs/common';
 import { BankWebhookGuard } from './guards/bank-webhook.guard.js';
-import { BankWebhookDto } from './dto/bank-webhook.dto.js';
 import { WebhookService } from './webhook.service.js';
 import type { CorrelatedRequest } from '../common/interfaces/correlated-request.interface.js';
+import { BankWebhookValidationPipe } from './pipes/bank-webhook-validation.pipe.js';
+import type { BankWebhookPayload } from './interfaces/bank-webhook.interface.js';
 
 @Controller('webhooks')
 export class WebhookController {
@@ -21,7 +22,8 @@ export class WebhookController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(BankWebhookGuard)
   receiveBankWebhook(
-    @Body() payload: BankWebhookDto,
+    @Body(BankWebhookValidationPipe)
+    payload: BankWebhookPayload,
     @Req() request: CorrelatedRequest,
   ) {
     return this.webhookService.receiveBankEvent(payload, request.correlationId);

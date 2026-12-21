@@ -15,6 +15,8 @@ import { Allocation } from '../repayment/entities/allocation.entity.js';
 import { WebhookEvent } from '../webhook/entities/webhook-event.entity.js';
 import { AuditLog } from '../audit/entities/audit-log.entity.js';
 import { User } from '../user/entities/user.entity.js';
+import { Emi } from '../repayment/entities/emi.entity.js';
+import { Collection } from '../repayment/entities/collection.entity.js';
 
 const { error, value } = envValidationSchema.validate(process.env);
 
@@ -37,6 +39,8 @@ export default new DataSource({
     WebhookEvent,
     AuditLog,
     User,
+    Emi,
+    Collection,
   ],
   migrations: [fileURLToPath(new URL('../migrations/*.js', import.meta.url))],
   migrationsTableName: 'migrations',

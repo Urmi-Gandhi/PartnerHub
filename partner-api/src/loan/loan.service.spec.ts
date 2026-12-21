@@ -12,6 +12,7 @@ import type { AuditContext } from '../audit/interfaces/audit-context.interface.j
 import { Brackets } from 'typeorm';
 import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 import { DisbursementService } from '../disbursement/disbursement.service.js';
+import { EmiCalculatorService } from '../repayment/emi/emi-calculator.service.js';
 
 describe('LoanService', () => {
   let service: LoanService;
@@ -42,6 +43,10 @@ describe('LoanService', () => {
 
   const mockDataSource = {
     transaction: vi.fn(),
+  };
+
+  const mockEmiCalculatorService = {
+    validateSchedule: vi.fn(),
   };
 
   const mockLoan = {
@@ -121,6 +126,10 @@ describe('LoanService', () => {
         {
           provide: DisbursementService,
           useValue: mockDisbursementService,
+        },
+        {
+          provide: EmiCalculatorService,
+          useValue: mockEmiCalculatorService,
         },
       ],
     }).compile();

@@ -9,6 +9,7 @@ import {
   Disbursement,
   DisbursementStatus,
 } from './entities/disbursement.entity.js';
+import type { EmiService } from '../repayment/emi/emi.service.js';
 
 describe('DisbursementService - Bank Outage', () => {
   let service: DisbursementService;
@@ -23,6 +24,9 @@ describe('DisbursementService - Bank Outage', () => {
   const transaction = vi.fn();
 
   const correlationId = 'test-correlation-id';
+  const mockEmiService = {
+    createSchedule: vi.fn(),
+  };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -66,6 +70,7 @@ describe('DisbursementService - Bank Outage', () => {
       dataSource,
       { initiateDisbursement } as unknown as DisbursementAdapter,
       { createLog } as unknown as AuditService,
+      mockEmiService as unknown as EmiService,
     );
   });
 

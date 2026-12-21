@@ -5,7 +5,6 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import type { BankWebhookDto } from './dto/bank-webhook.dto.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   WebhookEvent,
@@ -15,6 +14,9 @@ import { DisbursementService } from '../disbursement/disbursement.service.js';
 import { PartnerNotificationService } from '../partner/notifications/partner-notification.service.js';
 import type { PartnerDisbursementNotification } from '../partner/notifications/interfaces/partner-notification.interface.js';
 import { Loan } from '../loan/entities/loan.entity.js';
+import { PaymentService } from '../repayment/payment/payment.service.js';
+import { isPaymentEvent } from './interfaces/bank-webhook.interface.js';
+import type { BankWebhookPayload } from './interfaces/bank-webhook.interface.js';
 
 @Injectable()
 export class WebhookService {
@@ -23,10 +25,22 @@ export class WebhookService {
     private readonly dataSource: DataSource,
     private readonly disbursementService: DisbursementService,
     private readonly partnerNotificationService: PartnerNotificationService,
+    private readonly paymentService: PaymentService,
   ) {}
 
   /** Validates event-specific webhook requirements. */
-  validateBankEvent(payload: BankWebhookDto): void {
+  validateBankEvent(payload: BankWebhookPayload): void {
+    if (isPaymentEvent(payload)) {
+      const expectedStatus =
+        payload.event === 'payment.received' ? 'SUCCESS' : 'FAILED';
+
+      if (payload.data.status !== expectedStatus) {
+        throw new BadRequestException('Payment event and status do not match');
+      }
+
+      return;
+    }
+
     if (payload.event === 'disbursement.success') {
       if (!payload.data.utr?.trim()) {
         throw new BadRequestException(
@@ -58,7 +72,7 @@ export class WebhookService {
 
   /** Registers and processes a bank webhook atomically. */
   async receiveBankEvent(
-    payload: BankWebhookDto,
+    payload: BankWebhookPayload,
     correlationId: string | null,
   ) {
     this.validateBankEvent(payload);
@@ -69,15 +83,27 @@ export class WebhookService {
       const eventPayload = {
         id: payload.id,
         event: payload.event,
-        data: {
-          disbursementId: payload.data.disbursementId,
-          loanId: payload.data.loanId,
-          amount: payload.data.amount,
-          ...(payload.data.utr !== undefined ? { utr: payload.data.utr } : {}),
-          ...(payload.data.status !== undefined
-            ? { status: payload.data.status }
-            : {}),
-        },
+        data: isPaymentEvent(payload)
+          ? {
+              collectionId: payload.data.collectionId,
+              emiId: payload.data.emiId,
+              loanId: payload.data.loanId,
+              amount: payload.data.amount,
+              paymentMethod: payload.data.paymentMethod,
+              transactionReference: payload.data.transactionReference,
+              status: payload.data.status,
+            }
+          : {
+              disbursementId: payload.data.disbursementId,
+              loanId: payload.data.loanId,
+              amount: payload.data.amount,
+              ...(payload.data.utr !== undefined
+                ? { utr: payload.data.utr }
+                : {}),
+              ...(payload.data.status !== undefined
+                ? { status: payload.data.status }
+                : {}),
+            },
         createdAt: payload.createdAt,
       };
 
@@ -124,36 +150,44 @@ export class WebhookService {
           notification: null,
         };
       }
-      const previousLoan = await manager.findOne(Loan, {
-        where: { id: payload.data.loanId },
-        lock: { mode: 'pessimistic_write' },
-      });
-
-      const shouldNotify = previousLoan?.status === 'DISBURSEMENT_PENDING';
-
-      await this.disbursementService.processDisbursementResult(
-        payload,
-        manager,
-        correlationId,
-      );
-
       let notification: PartnerDisbursementNotification | null = null;
 
-      if (shouldNotify && previousLoan) {
-        const isSuccess = payload.event === 'disbursement.success';
+      if (isPaymentEvent(payload)) {
+        await this.paymentService.processPaymentResult(
+          payload,
+          manager,
+          correlationId,
+        );
+      } else {
+        const previousLoan = await manager.findOne(Loan, {
+          where: { id: payload.data.loanId },
+          lock: { mode: 'pessimistic_write' },
+        });
 
-        notification = {
-          id: payload.id,
-          event: payload.event,
-          data: {
-            loanId: previousLoan.id,
-            partnerLoanRef: previousLoan.partnerLoanRef,
-            status: isSuccess ? 'DISBURSED' : 'DISBURSE_FAILED',
-            amount: previousLoan.amount,
-            utr: payload.data.utr ?? null,
-          },
-          createdAt: payload.createdAt,
-        };
+        const shouldNotify = previousLoan?.status === 'DISBURSEMENT_PENDING';
+
+        await this.disbursementService.processDisbursementResult(
+          payload,
+          manager,
+          correlationId,
+        );
+
+        if (shouldNotify && previousLoan) {
+          const isSuccess = payload.event === 'disbursement.success';
+
+          notification = {
+            id: payload.id,
+            event: payload.event,
+            data: {
+              loanId: previousLoan.id,
+              partnerLoanRef: previousLoan.partnerLoanRef,
+              status: isSuccess ? 'DISBURSED' : 'DISBURSE_FAILED',
+              amount: previousLoan.amount,
+              utr: payload.data.utr ?? null,
+            },
+            createdAt: payload.createdAt,
+          };
+        }
       }
       webhookEvent.status = WebhookEventStatus.PROCESSED;
       webhookEvent.processedAt = new Date();

@@ -1,6 +1,7 @@
 import { useNavigate, useParams } from 'react-router-dom';
 import LoanDetails from '../components/LoanDetails';
 import { useLoanDetailsQuery } from '../hooks/useLoanDetailsQuery';
+import RepaymentDetails from '../components/repayment/RepaymentDetails';
 
 export default function LoanDetailsPage() {
   const navigate = useNavigate();
@@ -37,7 +38,16 @@ export default function LoanDetailsPage() {
       )}
 
       {loanQuery.data && lenderSplitQuery.data && (
-        <LoanDetails loan={loanQuery.data} lenderSplit={lenderSplitQuery.data} />
+        <>
+          <LoanDetails loan={loanQuery.data} lenderSplit={lenderSplitQuery.data} />
+
+          <RepaymentDetails
+            loanId={loanQuery.data.id}
+            onRefreshLoan={async () => {
+              await loanQuery.refetch();
+            }}
+          />
+        </>
       )}
     </div>
   );

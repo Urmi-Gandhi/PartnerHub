@@ -18,6 +18,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { AuditActorType } from '../audit/entities/audit-log.entity.js';
 import type { BankWebhookDto } from '../webhook/dto/bank-webhook.dto.js';
 import { BankDisbursementError } from './errors/bank-disbursement.error.js';
+import { EmiService } from '../repayment/emi/emi.service.js';
 
 @Injectable()
 export class DisbursementService {
@@ -30,6 +31,8 @@ export class DisbursementService {
     private readonly disbursementAdapter: DisbursementAdapter,
 
     private readonly auditService: AuditService,
+
+    private readonly emiService: EmiService,
   ) {}
 
   /** Creates a pending disbursement during loan booking. */
@@ -217,6 +220,15 @@ export class DisbursementService {
 
     await manager.save(Loan, loan);
     await manager.save(Disbursement, disbursement);
+
+    // Generate the repayment schedule after successful disbursement.
+    if (isSuccess) {
+      await this.emiService.createSchedule(
+        loan.id,
+        new Date(payload.createdAt),
+        manager,
+      );
+    }
 
     await this.auditService.createLog(
       {
