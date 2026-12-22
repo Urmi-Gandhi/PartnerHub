@@ -19,6 +19,7 @@ import { AllocationService } from '../allocation/allocation.service.js';
 import type { BankPaymentData, BankPaymentEvent } from './payment.interface.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { AuditActorType } from '../../audit/entities/audit-log.entity.js';
+import { QueryFailedError } from 'typeorm';
 
 @Injectable()
 export class PaymentService {
@@ -231,7 +232,17 @@ export class PaymentService {
       paidAt: isSuccess ? new Date(payload.createdAt) : null,
     });
 
-    return manager.save(payment);
+    try {
+      return await manager.save(payment);
+    } catch (error) {
+      if (this.isDuplicatePaymentReference(error)) {
+        throw new ConflictException(
+          'Payment reference already exists with different details',
+        );
+      }
+
+      throw error;
+    }
   }
 
   /** Allocates a successful payment across components and lenders. */
@@ -435,6 +446,23 @@ export class PaymentService {
         },
       },
       manager,
+    );
+  }
+
+  /** Identifies duplicate payment transaction reference errors. */
+  private isDuplicatePaymentReference(error: unknown): boolean {
+    if (!(error instanceof QueryFailedError)) {
+      return false;
+    }
+
+    const driverError = error.driverError as {
+      code?: string;
+      constraint?: string;
+    };
+
+    return (
+      driverError.code === '23505' &&
+      driverError.constraint === 'UQ_payments_transaction_reference'
     );
   }
 }

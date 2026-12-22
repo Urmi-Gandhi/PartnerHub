@@ -15,7 +15,8 @@ import {
   AllocationComponent,
 } from '../entities/allocation.entity.js';
 import { PaymentMethod } from '../enums/payment-method.enum.js';
-
+import { ConflictException } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
 import type { BankPaymentEvent } from './payment.interface.js';
 
 describe('PaymentService', () => {
@@ -422,6 +423,93 @@ describe('PaymentService', () => {
       );
 
       expect(save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('payment database conflicts', () => {
+    it('should convert duplicate transaction reference errors to ConflictException', async () => {
+      const error = new QueryFailedError(
+        'INSERT INTO payments',
+        [],
+        Object.assign(new Error('Duplicate transaction reference'), {
+          code: '23505',
+          constraint: 'UQ_payments_transaction_reference',
+        }),
+      );
+
+      save.mockRejectedValueOnce(error);
+
+      await expect(
+        service.processPaymentResult(
+          createPaymentEvent(),
+          manager,
+          correlationId,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(createLog).not.toHaveBeenCalled();
+
+      expect(emi.outstandingPenalty).toBe(5000);
+      expect(emi.outstandingInterest).toBe(10000);
+      expect(emi.outstandingPrincipal).toBe(100000);
+      expect(emi.status).toBe(EmiStatus.PENDING);
+
+      expect(collection.receivedAmount).toBe(0);
+      expect(collection.status).toBe(CollectionStatus.PENDING);
+      expect(loan.status).toBe('DISBURSED');
+    });
+
+    it('should propagate unique constraint errors for unrelated indexes', async () => {
+      const error = new QueryFailedError(
+        'INSERT INTO payments',
+        [],
+        Object.assign(new Error('Unrelated unique constraint violation'), {
+          code: '23505',
+          constraint: 'UQ_unrelated_constraint',
+        }),
+      );
+
+      save.mockRejectedValueOnce(error);
+
+      await expect(
+        service.processPaymentResult(
+          createPaymentEvent(),
+          manager,
+          correlationId,
+        ),
+      ).rejects.toBe(error);
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(createLog).not.toHaveBeenCalled();
+
+      expect(collection.receivedAmount).toBe(0);
+      expect(emi.outstandingPrincipal).toBe(100000);
+    });
+
+    it('should propagate other database errors without allocating payment', async () => {
+      const error = new Error('Database connection failed');
+
+      save.mockRejectedValueOnce(error);
+
+      await expect(
+        service.processPaymentResult(
+          createPaymentEvent(),
+          manager,
+          correlationId,
+        ),
+      ).rejects.toBe(error);
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(createLog).not.toHaveBeenCalled();
+
+      expect(emi.outstandingPenalty).toBe(5000);
+      expect(emi.outstandingInterest).toBe(10000);
+      expect(emi.outstandingPrincipal).toBe(100000);
+      expect(collection.receivedAmount).toBe(0);
     });
   });
 

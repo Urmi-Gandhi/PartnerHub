@@ -13,6 +13,9 @@ import { Brackets } from 'typeorm';
 import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 import { DisbursementService } from '../disbursement/disbursement.service.js';
 import { EmiCalculatorService } from '../repayment/emi/emi-calculator.service.js';
+import { ConflictException } from '@nestjs/common';
+import { IdempotencyKey } from '../partner/entities/idempotency-key.entity.js';
+import { createLoanRequestHash } from '../partner/utils/idempotency.util.js';
 
 describe('LoanService', () => {
   let service: LoanService;
@@ -74,6 +77,14 @@ describe('LoanService', () => {
     createdAt: mockLoan.createdAt.toISOString(),
   };
 
+  const mockIdempotencyQueryBuilder = {
+    insert: vi.fn(),
+    into: vi.fn(),
+    values: vi.fn(),
+    orIgnore: vi.fn(),
+    execute: vi.fn(),
+  };
+
   const mockAuditService = {
     createLog: vi.fn(),
   };
@@ -95,6 +106,7 @@ describe('LoanService', () => {
     findOne: vi.fn(),
     create: vi.fn(),
     save: vi.fn(),
+    createQueryBuilder: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -434,10 +446,12 @@ describe('LoanService', () => {
     });
 
     it('should book a loan, lender shares and disbursement', async () => {
-      mockManager.findOne.mockResolvedValue({
-        id: validInput.partnerId,
-        isActive: true,
-      });
+      mockManager.findOne
+        .mockResolvedValueOnce({
+          id: validInput.partnerId,
+          isActive: true,
+        })
+        .mockResolvedValueOnce(null);
 
       mockAllocationService.split.mockReturnValue({
         total: 50000000,
@@ -491,6 +505,16 @@ describe('LoanService', () => {
 
       expect(mockManager.findOne).toHaveBeenCalledWith(Partner, {
         where: { id: validInput.partnerId },
+        lock: {
+          mode: 'pessimistic_write',
+        },
+      });
+
+      expect(mockManager.findOne).toHaveBeenCalledWith(LoanEntity, {
+        where: {
+          partnerId: validInput.partnerId,
+          partnerLoanRef: validInput.partnerLoanRef,
+        },
       });
 
       expect(mockAllocationService.split).toHaveBeenCalledWith(
@@ -580,10 +604,12 @@ describe('LoanService', () => {
     });
 
     it('should propagate an error when saving lender shares fails', async () => {
-      mockManager.findOne.mockResolvedValue({
-        id: validInput.partnerId,
-        isActive: true,
-      });
+      mockManager.findOne
+        .mockResolvedValueOnce({
+          id: validInput.partnerId,
+          isActive: true,
+        })
+        .mockResolvedValueOnce(null);
 
       mockAllocationService.split.mockReturnValue({
         total: 50000000,
@@ -661,10 +687,12 @@ describe('LoanService', () => {
     });
 
     it('should propagate an error when audit logging fails', async () => {
-      mockManager.findOne.mockResolvedValue({
-        id: validInput.partnerId,
-        isActive: true,
-      });
+      mockManager.findOne
+        .mockResolvedValueOnce({
+          id: validInput.partnerId,
+          isActive: true,
+        })
+        .mockResolvedValueOnce(null);
 
       mockAllocationService.split.mockReturnValue({
         total: 50000000,
@@ -696,10 +724,12 @@ describe('LoanService', () => {
     });
 
     it('should propagate an error when disbursement creation fails', async () => {
-      mockManager.findOne.mockResolvedValue({
-        id: validInput.partnerId,
-        isActive: true,
-      });
+      mockManager.findOne
+        .mockResolvedValueOnce({
+          id: validInput.partnerId,
+          isActive: true,
+        })
+        .mockResolvedValueOnce(null);
 
       mockAllocationService.split.mockReturnValue({
         total: 50000000,
@@ -732,6 +762,273 @@ describe('LoanService', () => {
       expect(
         mockDisbursementService.initiateDisbursement,
       ).not.toHaveBeenCalled();
+    });
+
+    describe('idempotency', () => {
+      const idempotencyKey = 'loan-request-001';
+
+      const mockPartner = {
+        id: mockLoan.partnerId,
+        isActive: true,
+      };
+
+      const mockIdempotencyRecord = {
+        id: '44444444-4444-4444-8444-444444444444',
+        partnerId: mockLoan.partnerId,
+        key: idempotencyKey,
+        requestHash: createLoanRequestHash(validInput),
+        loanId: mockLoan.id,
+        createdAt: new Date(),
+      };
+
+      beforeEach(() => {
+        mockManager.createQueryBuilder.mockReturnValue(
+          mockIdempotencyQueryBuilder,
+        );
+
+        mockIdempotencyQueryBuilder.insert.mockReturnThis();
+        mockIdempotencyQueryBuilder.into.mockReturnThis();
+        mockIdempotencyQueryBuilder.values.mockReturnThis();
+        mockIdempotencyQueryBuilder.orIgnore.mockReturnThis();
+        mockIdempotencyQueryBuilder.execute.mockResolvedValue({});
+      });
+
+      it('should return the existing loan for the same idempotency key', async () => {
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce({ ...mockIdempotencyRecord })
+          .mockResolvedValueOnce(mockLoan);
+
+        const result = await service.createLoan(
+          validInput,
+          mockAuditContext,
+          idempotencyKey,
+        );
+
+        expect(result).toEqual(expectedLoanResponse);
+
+        expect(mockManager.save).not.toHaveBeenCalled();
+        expect(mockAllocationService.split).not.toHaveBeenCalled();
+        expect(mockAuditService.createLog).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.createDisbursement,
+        ).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('should reject the same key with a different request payload', async () => {
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce({ ...mockIdempotencyRecord });
+
+        await expect(
+          service.createLoan(
+            {
+              ...validInput,
+              amount: validInput.amount + 10000,
+            },
+            mockAuditContext,
+            idempotencyKey,
+          ),
+        ).rejects.toThrow(ConflictException);
+
+        expect(mockManager.save).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('should return the existing loan for a different key with the same loan reference', async () => {
+        const newKey = 'loan-request-002';
+
+        const newRecord = {
+          ...mockIdempotencyRecord,
+          key: newKey,
+          loanId: null,
+        };
+
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce(newRecord)
+          .mockResolvedValueOnce(mockLoan);
+
+        const result = await service.createLoan(
+          validInput,
+          mockAuditContext,
+          newKey,
+        );
+
+        expect(result).toEqual(expectedLoanResponse);
+
+        expect(mockManager.save).toHaveBeenCalledExactlyOnceWith(
+          IdempotencyKey,
+          {
+            ...newRecord,
+            loanId: mockLoan.id,
+          },
+        );
+
+        expect(mockAllocationService.split).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('should reject the same loan reference with different loan details', async () => {
+        const modifiedInput = {
+          ...validInput,
+          amount: validInput.amount + 10000,
+        };
+
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce({
+            ...mockIdempotencyRecord,
+            requestHash: createLoanRequestHash(modifiedInput),
+            loanId: null,
+          })
+          .mockResolvedValueOnce(mockLoan);
+
+        await expect(
+          service.createLoan(modifiedInput, mockAuditContext, idempotencyKey),
+        ).rejects.toThrow(ConflictException);
+
+        expect(mockManager.save).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('should return an existing loan even without an idempotency key', async () => {
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce(mockLoan);
+
+        const result = await service.createLoan(validInput, mockAuditContext);
+
+        expect(result).toEqual(expectedLoanResponse);
+        expect(mockManager.save).not.toHaveBeenCalled();
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('should create a new loan and link its idempotency key', async () => {
+        const newRecord = {
+          ...mockIdempotencyRecord,
+          loanId: null,
+        };
+
+        const mockDisbursement = {
+          id: '33333333-3333-4333-8333-333333333333',
+          loanId: mockLoan.id,
+          amount: mockLoan.amount,
+          status: 'Pending',
+        };
+
+        mockManager.findOne
+          .mockResolvedValueOnce(mockPartner)
+          .mockResolvedValueOnce(newRecord)
+          .mockResolvedValueOnce(null);
+
+        mockAllocationService.split.mockReturnValue({
+          total: 50000000,
+          bank: 40000000,
+          nbfc: 10000000,
+        });
+
+        mockManager.create.mockImplementation((_entity, data) => data);
+
+        mockManager.save
+          .mockResolvedValueOnce(mockLoan)
+          .mockResolvedValueOnce({
+            ...newRecord,
+            loanId: mockLoan.id,
+          })
+          .mockResolvedValueOnce([]);
+
+        mockDisbursementService.createDisbursement.mockResolvedValue(
+          mockDisbursement,
+        );
+
+        mockDisbursementService.initiateDisbursement.mockResolvedValue(
+          undefined,
+        );
+
+        mockLoanRepository.findOne.mockResolvedValue({
+          ...mockLoan,
+          status: 'DISBURSEMENT_PENDING',
+        });
+
+        const result = await service.createLoan(
+          validInput,
+          mockAuditContext,
+          idempotencyKey,
+        );
+
+        expect(result).toEqual({
+          ...expectedLoanResponse,
+          status: 'DISBURSEMENT_PENDING',
+        });
+
+        expect(mockIdempotencyQueryBuilder.into).toHaveBeenCalledWith(
+          IdempotencyKey,
+        );
+
+        expect(mockIdempotencyQueryBuilder.values).toHaveBeenCalledWith({
+          partnerId: validInput.partnerId,
+          key: idempotencyKey,
+          requestHash: createLoanRequestHash(validInput),
+          loanId: null,
+        });
+
+        expect(mockIdempotencyQueryBuilder.orIgnore).toHaveBeenCalledTimes(1);
+
+        expect(mockIdempotencyQueryBuilder.execute).toHaveBeenCalledTimes(1);
+
+        expect(mockManager.save).toHaveBeenCalledTimes(3);
+
+        expect(mockManager.save).toHaveBeenNthCalledWith(1, LoanEntity, {
+          ...validInput,
+          status: 'BOOKED',
+        });
+
+        expect(mockManager.save).toHaveBeenNthCalledWith(2, IdempotencyKey, {
+          ...newRecord,
+          loanId: mockLoan.id,
+        });
+
+        expect(mockManager.save).toHaveBeenNthCalledWith(
+          3,
+          LenderShare,
+          expect.any(Array),
+        );
+
+        expect(mockAuditService.createLog).toHaveBeenCalledTimes(1);
+
+        expect(
+          mockDisbursementService.createDisbursement,
+        ).toHaveBeenCalledExactlyOnceWith(
+          mockLoan.id,
+          mockLoan.amount,
+          mockManager,
+        );
+
+        expect(
+          mockDisbursementService.initiateDisbursement,
+        ).toHaveBeenCalledExactlyOnceWith(
+          mockDisbursement,
+          mockAuditContext.correlationId,
+        );
+      });
     });
   });
 });

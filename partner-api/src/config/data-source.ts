@@ -17,6 +17,7 @@ import { AuditLog } from '../audit/entities/audit-log.entity.js';
 import { User } from '../user/entities/user.entity.js';
 import { Emi } from '../repayment/entities/emi.entity.js';
 import { Collection } from '../repayment/entities/collection.entity.js';
+import { IdempotencyKey } from '../partner/entities/idempotency-key.entity.js';
 
 const { error, value } = envValidationSchema.validate(process.env);
 
@@ -41,6 +42,7 @@ export default new DataSource({
     User,
     Emi,
     Collection,
+    IdempotencyKey,
   ],
   migrations: [fileURLToPath(new URL('../migrations/*.js', import.meta.url))],
   migrationsTableName: 'migrations',

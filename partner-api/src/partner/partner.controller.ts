@@ -8,6 +8,7 @@ import {
   UseGuards,
   ForbiddenException,
   UseInterceptors,
+  Headers,
 } from '@nestjs/common';
 import { PartnerService } from './partner.service.js';
 import { CreatePartnerLoanDto } from './dto/create-partner-loan.dto.js';
@@ -20,6 +21,7 @@ import { Audit } from '../audit/decorators/audit.decorator.js';
 import { CurrentAuditContext } from '../audit/decorators/current-audit-context.decorator.js';
 import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
 import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
+import { ParseIdempotencyKeyPipe } from './pipes/parse-idempotency-key.pipe.js';
 
 @Controller('partner')
 @UseGuards(PartnerApiKeyGuard)
@@ -27,7 +29,7 @@ import { PartnerRequestCountInterceptor } from './interceptors/partner-request-c
 export class PartnerController {
   constructor(private readonly partnerService: PartnerService) {}
 
-  /** Creates a loan for the authenticated partner. */
+  /** Creates a loan using the partner's idempotency key. */
   @Post('loans')
   @Audit('CREATE_LOAN', 'Loan')
   async submitLoan(
@@ -36,8 +38,13 @@ export class PartnerController {
     partnerLoanRef: string,
     @CurrentPartner() partner: AuthenticatedPartner,
     @CurrentAuditContext() auditContext: AuditContext,
+    @Headers('idempotency-key') rawIdempotencyKey: unknown,
   ): Promise<Loan> {
     this.verifyPartnerAccess(partner, input.partnerId);
+
+    const idempotencyKey = new ParseIdempotencyKeyPipe().transform(
+      rawIdempotencyKey,
+    );
 
     return this.partnerService.submitLoan(
       {
@@ -50,6 +57,7 @@ export class PartnerController {
         tenure: input.tenure,
       },
       auditContext,
+      idempotencyKey,
     );
   }
 

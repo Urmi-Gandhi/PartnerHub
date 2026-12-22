@@ -15,6 +15,9 @@ import type { LoanStatus } from '../interfaces/loan.interface.js';
 /** Represents a loan submitted by a partner organization. */
 @Entity('loans')
 @Index('IDX_loans_partner_created_at', ['partnerId', 'createdAt'])
+@Index('UQ_loans_partner_loan_ref', ['partnerId', 'partnerLoanRef'], {
+  unique: true,
+})
 export class Loan {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

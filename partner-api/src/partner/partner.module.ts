@@ -9,13 +9,20 @@ import { PartnerApiKeyGuard } from './guards/partner-api-key.guard.js';
 import { RedisModule } from '../redis/redis.module.js';
 import { PartnerRequestCountService } from './partner-request-count.service.js';
 import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
+import { IdempotencyKey } from './entities/idempotency-key.entity.js';
+import { ParseIdempotencyKeyPipe } from './pipes/parse-idempotency-key.pipe.js';
 
 @Module({
-  imports: [LoanModule, RedisModule, TypeOrmModule.forFeature([Partner])],
+  imports: [
+    LoanModule,
+    RedisModule,
+    TypeOrmModule.forFeature([Partner, IdempotencyKey]),
+  ],
   controllers: [PartnerController],
   providers: [
     PartnerService,
     ParsePartnerRefPipe,
+    ParseIdempotencyKeyPipe,
     PartnerApiKeyGuard,
     PartnerRequestCountService,
     PartnerRequestCountInterceptor,

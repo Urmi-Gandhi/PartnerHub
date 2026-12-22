@@ -10,12 +10,13 @@ import type { AuditContext } from '../audit/interfaces/audit-context.interface.j
 export class PartnerService {
   constructor(private readonly loanService: LoanService) {}
 
-  /** Submits a loan with the authenticated actor's audit context. */
+  /** Submits a loan with its audit context and idempotency key. */
   async submitLoan(
     input: CreateLoanInput,
     auditContext: AuditContext,
+    idempotencyKey: string,
   ): Promise<Loan> {
-    return this.loanService.createLoan(input, auditContext);
+    return this.loanService.createLoan(input, auditContext, idempotencyKey);
   }
 
   /** Retrieves all loans submitted by a partner. */

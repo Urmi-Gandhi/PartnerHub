@@ -3,6 +3,7 @@ import {
   InternalServerErrorException,
   BadRequestException,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import type {
   Loan,
@@ -23,6 +24,9 @@ import type { GetLoansQueryDto } from './dto/get-loans-query.dto.js';
 import type { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
 import { DisbursementService } from '../disbursement/disbursement.service.js';
 import { EmiCalculatorService } from '../repayment/emi/emi-calculator.service.js';
+import { IdempotencyKey } from '../partner/entities/idempotency-key.entity.js';
+import { createLoanRequestHash } from '../partner/utils/idempotency.util.js';
+import type { EntityManager } from 'typeorm';
 
 @Injectable()
 export class LoanService {
@@ -59,10 +63,11 @@ export class LoanService {
     private readonly emiCalculatorService: EmiCalculatorService,
   ) {}
 
-  /** Books a loan atomically and initiates bank disbursement. */
+  /** Books a loan atomically with idempotency protection. */
   async createLoan(
     input: CreateLoanInput,
     auditContext: AuditContext,
+    idempotencyKey?: string,
   ): Promise<Loan> {
     this.validateLoanInput(input);
 
@@ -76,6 +81,9 @@ export class LoanService {
     const booking = await this.dataSource.transaction(async (manager) => {
       const partner = await manager.findOne(Partner, {
         where: { id: input.partnerId },
+        lock: {
+          mode: 'pessimistic_write',
+        },
       });
 
       if (!partner) {
@@ -86,6 +94,51 @@ export class LoanService {
         throw new BadRequestException('Partner is inactive');
       }
 
+      const idempotencyRecord = idempotencyKey
+        ? await this.reserveIdempotencyKey(manager, input, idempotencyKey)
+        : null;
+
+      if (idempotencyRecord?.loanId) {
+        const existingLoan = await manager.findOne(LoanEntity, {
+          where: { id: idempotencyRecord.loanId },
+        });
+
+        if (!existingLoan) {
+          throw new InternalServerErrorException(
+            'Loan associated with idempotency key was not found',
+          );
+        }
+
+        return {
+          loan: this.toLoanResponse(existingLoan),
+          disbursement: null,
+        };
+      }
+
+      const existingLoan = await manager.findOne(LoanEntity, {
+        where: {
+          partnerId: input.partnerId,
+          partnerLoanRef: input.partnerLoanRef,
+        },
+      });
+
+      if (existingLoan) {
+        this.validateExistingLoan(existingLoan, input);
+
+        if (idempotencyRecord) {
+          await this.linkIdempotencyKey(
+            manager,
+            idempotencyRecord,
+            existingLoan.id,
+          );
+        }
+
+        return {
+          loan: this.toLoanResponse(existingLoan),
+          disbursement: null,
+        };
+      }
+
       const split = this.allocationService.split(input.amount);
 
       const loan = manager.create(LoanEntity, {
@@ -94,6 +147,10 @@ export class LoanService {
       });
 
       const savedLoan = await manager.save(LoanEntity, loan);
+
+      if (idempotencyRecord) {
+        await this.linkIdempotencyKey(manager, idempotencyRecord, savedLoan.id);
+      }
 
       const bankShare = manager.create(LenderShare, {
         loanId: savedLoan.id,
@@ -134,6 +191,10 @@ export class LoanService {
         disbursement,
       };
     });
+
+    if (!booking.disbursement) {
+      return booking.loan;
+    }
 
     await this.disbursementService.initiateDisbursement(
       booking.disbursement,
@@ -271,5 +332,79 @@ export class LoanService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  /** Reserves and locks a partner's idempotency key. */
+  private async reserveIdempotencyKey(
+    manager: EntityManager,
+    input: CreateLoanInput,
+    key: string,
+  ): Promise<IdempotencyKey> {
+    const requestHash = createLoanRequestHash(input);
+
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(IdempotencyKey)
+      .values({
+        partnerId: input.partnerId,
+        key,
+        requestHash,
+        loanId: null,
+      })
+      .orIgnore()
+      .execute();
+
+    const record = await manager.findOne(IdempotencyKey, {
+      where: {
+        partnerId: input.partnerId,
+        key,
+      },
+      lock: {
+        mode: 'pessimistic_write',
+      },
+    });
+
+    if (!record) {
+      throw new InternalServerErrorException(
+        'Idempotency key could not be reserved',
+      );
+    }
+
+    if (record.requestHash !== requestHash) {
+      throw new ConflictException(
+        'Idempotency-Key has already been used with a different request',
+      );
+    }
+
+    return record;
+  }
+
+  /** Prevents a partner loan reference from being reused with different details. */
+  private validateExistingLoan(loan: LoanEntity, input: CreateLoanInput): void {
+    if (
+      loan.partnerId !== input.partnerId ||
+      loan.partnerLoanRef !== input.partnerLoanRef ||
+      loan.borrowerName !== input.borrowerName ||
+      loan.borrowerPan !== input.borrowerPan ||
+      loan.amount !== input.amount ||
+      loan.interestRate !== input.interestRate ||
+      loan.tenure !== input.tenure
+    ) {
+      throw new ConflictException(
+        'Partner loan reference already exists with different loan details',
+      );
+    }
+  }
+
+  /** Associates an idempotency key with the resulting loan. */
+  private async linkIdempotencyKey(
+    manager: EntityManager,
+    record: IdempotencyKey,
+    loanId: string,
+  ): Promise<void> {
+    record.loanId = loanId;
+
+    await manager.save(IdempotencyKey, record);
   }
 }

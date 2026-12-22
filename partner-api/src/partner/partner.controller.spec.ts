@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PartnerController } from './partner.controller.js';
 import { PartnerService } from './partner.service.js';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard.js';
@@ -12,6 +12,7 @@ describe('PartnerController', () => {
   let controller: PartnerController;
 
   const partnerId = 'b48b8c96-a200-4d87-afe2-6e4125a60cf3';
+  const idempotencyKey = 'loan-request-001';
 
   const otherPartnerId = '11111111-1111-4111-8111-111111111111';
   const partner: AuthenticatedPartner = {
@@ -82,6 +83,7 @@ describe('PartnerController', () => {
       'TEST-LN-001',
       partner,
       mockAuditContext,
+      idempotencyKey,
     );
 
     expect(mockPartnerService.submitLoan).toHaveBeenCalledWith(
@@ -95,6 +97,7 @@ describe('PartnerController', () => {
         tenure: input.tenure,
       },
       mockAuditContext,
+      idempotencyKey,
     );
 
     expect(result).toEqual(response);
@@ -106,7 +109,13 @@ describe('PartnerController', () => {
     );
 
     await expect(
-      controller.submitLoan(input, 'TEST-LN-001', partner, mockAuditContext),
+      controller.submitLoan(
+        input,
+        'TEST-LN-001',
+        partner,
+        mockAuditContext,
+        idempotencyKey,
+      ),
     ).rejects.toThrow('Loan creation failed');
   });
 
@@ -145,8 +154,37 @@ describe('PartnerController', () => {
         'TEST-LN-001',
         partner,
         mockAuditContext,
+        idempotencyKey,
       ),
     ).rejects.toThrow(ForbiddenException);
+
+    expect(mockPartnerService.submitLoan).not.toHaveBeenCalled();
+  });
+
+  it('should reject a missing idempotency key', async () => {
+    await expect(
+      controller.submitLoan(
+        input,
+        'TEST-LN-001',
+        partner,
+        mockAuditContext,
+        undefined,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(mockPartnerService.submitLoan).not.toHaveBeenCalled();
+  });
+
+  it('should reject an invalid idempotency key', async () => {
+    await expect(
+      controller.submitLoan(
+        input,
+        'TEST-LN-001',
+        partner,
+        mockAuditContext,
+        'invalid key',
+      ),
+    ).rejects.toThrow(BadRequestException);
 
     expect(mockPartnerService.submitLoan).not.toHaveBeenCalled();
   });

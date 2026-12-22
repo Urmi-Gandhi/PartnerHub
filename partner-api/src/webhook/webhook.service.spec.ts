@@ -10,6 +10,9 @@ import {
   WebhookEventStatus,
 } from './entities/webhook-event.entity.js';
 import { WebhookService } from './webhook.service.js';
+import type { PaymentService } from '../repayment/payment/payment.service.js';
+import type { BankPaymentEvent } from '../repayment/payment/payment.interface.js';
+import { PaymentMethod } from '../repayment/enums/payment-method.enum.js';
 
 describe('WebhookService', () => {
   let service: WebhookService;
@@ -22,6 +25,7 @@ describe('WebhookService', () => {
   const findLoan = vi.fn();
   const save = vi.fn();
   const processDisbursementResult = vi.fn();
+  const processPaymentResult = vi.fn();
   const sendNotification = vi.fn();
   const transaction = vi.fn();
 
@@ -75,6 +79,7 @@ describe('WebhookService', () => {
     findOne.mockResolvedValue(webhookEvent);
     findLoan.mockResolvedValue(loan);
     sendNotification.mockResolvedValue(true);
+    processPaymentResult.mockResolvedValue(undefined);
 
     const repository = {
       createQueryBuilder: vi.fn().mockReturnValue(queryBuilder),
@@ -100,6 +105,9 @@ describe('WebhookService', () => {
       {
         sendNotification,
       } as unknown as PartnerNotificationService,
+      {
+        processPaymentResult,
+      } as unknown as PaymentService,
     );
   });
 
@@ -280,5 +288,162 @@ describe('WebhookService', () => {
     expect(result.message).toBe('Webhook event processed successfully');
 
     expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+  });
+
+  describe('payment webhooks', () => {
+    let paymentPayload: BankPaymentEvent;
+
+    beforeEach(() => {
+      paymentPayload = {
+        id: 'payment-event-001',
+        event: 'payment.received',
+        data: {
+          collectionId: 'collection-001',
+          emiId: 'emi-001',
+          loanId: 'loan-001',
+          amount: 40000,
+          paymentMethod: PaymentMethod.UPI,
+          transactionReference: 'UTR-PAYMENT-001',
+          status: 'SUCCESS',
+        },
+        createdAt: '2026-12-21T10:00:00.000Z',
+      };
+
+      webhookEvent = Object.assign(new WebhookEvent(), {
+        id: 'payment-webhook-record-001',
+        eventId: paymentPayload.id,
+        eventType: paymentPayload.event,
+        payload: structuredClone(paymentPayload),
+        status: WebhookEventStatus.PENDING,
+        processedAt: null,
+        failureReason: null,
+      });
+
+      execute.mockResolvedValue({
+        raw: [{ id: webhookEvent.id }],
+      });
+
+      findOne.mockResolvedValue(webhookEvent);
+    });
+
+    it('should process a new payment webhook', async () => {
+      const result = await service.receiveBankEvent(
+        paymentPayload,
+        correlationId,
+      );
+
+      expect(result).toEqual({
+        message: 'Webhook event processed successfully',
+        eventId: paymentPayload.id,
+        duplicate: false,
+      });
+
+      expect(processPaymentResult).toHaveBeenCalledExactlyOnceWith(
+        paymentPayload,
+        expect.any(Object),
+        correlationId,
+      );
+
+      expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+      expect(webhookEvent.processedAt).toBeInstanceOf(Date);
+      expect(save).toHaveBeenCalledWith(webhookEvent);
+
+      expect(processDisbursementResult).not.toHaveBeenCalled();
+      expect(sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('should not process the same payment webhook twice', async () => {
+      await service.receiveBankEvent(paymentPayload, correlationId);
+
+      execute.mockResolvedValue({ raw: [] });
+
+      const result = await service.receiveBankEvent(
+        paymentPayload,
+        correlationId,
+      );
+
+      expect(result).toEqual({
+        message: 'Webhook event already processed',
+        eventId: paymentPayload.id,
+        duplicate: true,
+      });
+
+      expect(processPaymentResult).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('should reject duplicate payment event ID with modified payload', async () => {
+      await service.receiveBankEvent(paymentPayload, correlationId);
+
+      execute.mockResolvedValue({ raw: [] });
+
+      const modifiedPayload: BankPaymentEvent = {
+        ...paymentPayload,
+        data: {
+          ...paymentPayload.data,
+          amount: 50000,
+        },
+      };
+
+      await expect(
+        service.receiveBankEvent(modifiedPayload, correlationId),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(processPaymentResult).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject mismatched payment event and status', async () => {
+      paymentPayload.data.status = 'FAILED';
+
+      await expect(
+        service.receiveBankEvent(paymentPayload, correlationId),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(transaction).not.toHaveBeenCalled();
+      expect(processPaymentResult).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should not mark webhook as processed when payment processing fails', async () => {
+      processPaymentResult.mockRejectedValue(
+        new ConflictException('Duplicate payment reference'),
+      );
+
+      await expect(
+        service.receiveBankEvent(paymentPayload, correlationId),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(webhookEvent.status).toBe(WebhookEventStatus.PENDING);
+      expect(webhookEvent.processedAt).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      expect(sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('should process a failed payment webhook', async () => {
+      paymentPayload.event = 'payment.failed';
+      paymentPayload.data.status = 'FAILED';
+
+      webhookEvent.eventType = paymentPayload.event;
+      webhookEvent.payload = structuredClone(paymentPayload);
+
+      const result = await service.receiveBankEvent(
+        paymentPayload,
+        correlationId,
+      );
+
+      expect(result.duplicate).toBe(false);
+
+      expect(processPaymentResult).toHaveBeenCalledExactlyOnceWith(
+        paymentPayload,
+        expect.any(Object),
+        correlationId,
+      );
+
+      expect(webhookEvent.status).toBe(WebhookEventStatus.PROCESSED);
+      expect(save).toHaveBeenCalledWith(webhookEvent);
+      expect(sendNotification).not.toHaveBeenCalled();
+    });
   });
 });

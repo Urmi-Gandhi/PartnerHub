@@ -6,6 +6,7 @@ import {
   JoinColumn,
   CreateDateColumn,
   UpdateDateColumn,
+  Index,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { Loan } from '../../loan/entities/loan.entity.js';
@@ -23,6 +24,9 @@ export { PaymentMethod };
 
 /** Represents a borrower repayment against a loan. */
 @Entity('payments')
+@Index('UQ_payments_transaction_reference', ['transactionReference'], {
+  unique: true,
+})
 export class Payment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
