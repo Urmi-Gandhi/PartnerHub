@@ -34,6 +34,9 @@ import { AuditLog } from '../src/audit/entities/audit-log.entity.js';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter.js';
 import type { BankPaymentEvent } from '../src/repayment/payment/payment.interface.js';
 
+import { Settlement } from '../src/finance/entities/settlement.entity.js';
+import { SettlementService } from '../src/finance/settlement/settlement.service.js';
+
 describe('Payment webhook idempotency (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
@@ -43,7 +46,11 @@ describe('Payment webhook idempotency (e2e)', () => {
   let fixture: PaymentFixture;
 
   const eventIds = new Set<string>();
+  let settlementService: SettlementService;
 
+  const settlementTestDate = '2000-06-15';
+
+  const settlementTestDates = ['2000-06-14', '2000-06-15', '2000-06-16'];
   interface PaymentFixture {
     loan: Loan;
     emi: Emi;
@@ -282,6 +289,60 @@ describe('Payment webhook idempotency (e2e)', () => {
     }
   }
 
+  /** Moves a fixture's allocations to a specific settlement timestamp. */
+  async function setAllocationDate(
+    target: PaymentFixture,
+    createdAt: Date,
+  ): Promise<void> {
+    const payments = await dataSource.getRepository(Payment).findBy({
+      loanId: target.loan.id,
+    });
+
+    for (const payment of payments) {
+      await dataSource
+        .getRepository(Allocation)
+        .update({ paymentId: payment.id }, { createdAt });
+    }
+  }
+
+  /** Creates a real payment and assigns its allocations to a test date. */
+  async function createSettlementPayment(
+    createdAt = new Date('2000-06-15T12:00:00.000Z'),
+  ): Promise<PaymentFixture> {
+    const target = await createPaymentFixture();
+
+    await sendWebhook(createPaymentEvent(target)).expect(200);
+
+    await setAllocationDate(target, createdAt);
+
+    return target;
+  }
+
+  /** Verifies principal and interest totals for both lenders. */
+  function verifySettlementTotals(
+    settlements: Settlement[],
+    paymentCount: number,
+  ): void {
+    expect(settlements).toHaveLength(2);
+
+    expect(settlements).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          settlementDate: settlementTestDate,
+          lenderType: LenderType.BANK,
+          principalAmount: 20000 * paymentCount,
+          interestAmount: 8000 * paymentCount,
+        }),
+        expect.objectContaining({
+          settlementDate: settlementTestDate,
+          lenderType: LenderType.NBFC,
+          principalAmount: 5000 * paymentCount,
+          interestAmount: 2000 * paymentCount,
+        }),
+      ]),
+    );
+  }
+
   beforeAll(async () => {
     if (process.env.DB_DATABASE !== 'partnerhub_test') {
       throw new Error('E2E tests must use the partnerhub_test database');
@@ -312,6 +373,8 @@ describe('Payment webhook idempotency (e2e)', () => {
     if (dataSource.options.database !== 'partnerhub_test') {
       throw new Error('Unexpected E2E database');
     }
+
+    settlementService = app.get(SettlementService);
 
     webhookSecret = app
       .get(ConfigService)
@@ -348,6 +411,11 @@ describe('Payment webhook idempotency (e2e)', () => {
     }
 
     await dataSource.transaction(async (manager) => {
+      for (const settlementDate of settlementTestDates) {
+        await manager.delete(Settlement, {
+          settlementDate,
+        });
+      }
       for (const eventId of eventIds) {
         await manager.delete(WebhookEvent, { eventId });
       }
@@ -549,5 +617,180 @@ describe('Payment webhook idempotency (e2e)', () => {
     }
 
     await verifyProcessedEvents(1);
+  });
+
+  describe('Nightly lender settlement', () => {
+    it('should generate settlement from actual payment allocations', async () => {
+      await createSettlementPayment();
+
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(settlements, 1);
+    });
+
+    it('should aggregate multiple payments per lender', async () => {
+      await createSettlementPayment();
+      await createSettlementPayment();
+      await createSettlementPayment();
+
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(settlements, 3);
+    });
+
+    it('should exclude penalty amounts from settlement', async () => {
+      await createSettlementPayment();
+
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      const total = settlements.reduce(
+        (sum, settlement) =>
+          sum + settlement.principalAmount + settlement.interestAmount,
+        0,
+      );
+
+      // Payment: 40000, penalty: 5000.
+      expect(total).toBe(35000);
+    });
+
+    it('should include only allocations within UTC date boundaries', async () => {
+      // Before the settlement date.
+      await createSettlementPayment(new Date('2000-06-14T23:59:59.999Z'));
+
+      // Beginning of the settlement date.
+      await createSettlementPayment(new Date('2000-06-15T00:00:00.000Z'));
+
+      // End of the settlement date.
+      await createSettlementPayment(new Date('2000-06-15T23:59:59.999Z'));
+
+      // Beginning of the next date.
+      await createSettlementPayment(new Date('2000-06-16T00:00:00.000Z'));
+
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(settlements, 2);
+    });
+
+    it('should not create duplicate settlement records', async () => {
+      await createSettlementPayment();
+
+      const first =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      const second =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(first, 1);
+      verifySettlementTotals(second, 1);
+
+      expect(second.map((settlement) => settlement.id)).toEqual(
+        first.map((settlement) => settlement.id),
+      );
+
+      const count = await dataSource.getRepository(Settlement).countBy({
+        settlementDate: settlementTestDate,
+      });
+
+      expect(count).toBe(2);
+    });
+
+    it('should recalculate existing settlement records', async () => {
+      await createSettlementPayment();
+
+      const first =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(first, 1);
+
+      await createSettlementPayment();
+
+      const updated =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(updated, 2);
+
+      expect(updated.map((settlement) => settlement.id)).toEqual(
+        first.map((settlement) => settlement.id),
+      );
+    });
+
+    it('should handle concurrent settlement generation', async () => {
+      await createSettlementPayment();
+      await createSettlementPayment();
+
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          settlementService.generateSettlement(settlementTestDate),
+        ),
+      );
+
+      for (const settlements of results) {
+        verifySettlementTotals(settlements, 2);
+      }
+
+      const persisted = await dataSource.getRepository(Settlement).findBy({
+        settlementDate: settlementTestDate,
+      });
+
+      verifySettlementTotals(persisted, 2);
+    });
+
+    it('should generate zero totals when no allocations exist', async () => {
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      verifySettlementTotals(settlements, 0);
+    });
+
+    it('should persist totals equal to the sum of allocations', async () => {
+      const first = await createSettlementPayment();
+      const second = await createSettlementPayment();
+
+      const allocations: Allocation[] = [];
+
+      for (const target of [first, second]) {
+        const payments = await dataSource.getRepository(Payment).findBy({
+          loanId: target.loan.id,
+        });
+
+        for (const payment of payments) {
+          allocations.push(
+            ...(await dataSource.getRepository(Allocation).findBy({
+              paymentId: payment.id,
+            })),
+          );
+        }
+      }
+
+      const settlements =
+        await settlementService.generateSettlement(settlementTestDate);
+
+      expect(settlements).toHaveLength(2);
+
+      for (const settlement of settlements) {
+        const principalTotal = allocations
+          .filter(
+            (allocation) =>
+              allocation.lenderType === settlement.lenderType &&
+              allocation.component === AllocationComponent.PRINCIPAL,
+          )
+          .reduce((sum, allocation) => sum + allocation.amount, 0);
+
+        const interestTotal = allocations
+          .filter(
+            (allocation) =>
+              allocation.lenderType === settlement.lenderType &&
+              allocation.component === AllocationComponent.INTEREST,
+          )
+          .reduce((sum, allocation) => sum + allocation.amount, 0);
+
+        expect(settlement.principalAmount).toBe(principalTotal);
+        expect(settlement.interestAmount).toBe(interestTotal);
+      }
+    });
   });
 });

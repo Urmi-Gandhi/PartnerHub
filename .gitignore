@@ -25,4 +25,11 @@ dist-test/
 # TypeScript build cache
 *.tsbuildinfo
 
+# Reconciliation uploaded bank statements
+/partner-api/uploads/
+
+# Local reconciliation test files
+/partner-api/sample-statement.csv
+/partner-api/large-statement.csv
+
 requirements

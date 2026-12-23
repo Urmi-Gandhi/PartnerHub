@@ -6,6 +6,7 @@ import {
   JoinColumn,
   CreateDateColumn,
   Unique,
+  Index,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { Payment } from './payment.entity.js';
@@ -20,6 +21,7 @@ export enum AllocationComponent {
 /** Represents a payment amount allocated to a lender and component. */
 @Entity('allocations')
 @Unique(['paymentId', 'component', 'lenderType'])
+@Index('IDX_allocations_created_at', ['createdAt'])
 export class Allocation {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

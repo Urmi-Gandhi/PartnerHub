@@ -18,6 +18,9 @@ import { User } from '../user/entities/user.entity.js';
 import { Emi } from '../repayment/entities/emi.entity.js';
 import { Collection } from '../repayment/entities/collection.entity.js';
 import { IdempotencyKey } from '../partner/entities/idempotency-key.entity.js';
+import { Settlement } from '../finance/entities/settlement.entity.js';
+import { ReconciliationBatch } from '../finance/entities/reconciliation-batch.entity.js';
+import { ReconciliationRecord } from '../finance/entities/reconciliation-record.entity.js';
 
 const { error, value } = envValidationSchema.validate(process.env);
 
@@ -43,6 +46,9 @@ export default new DataSource({
     Emi,
     Collection,
     IdempotencyKey,
+    Settlement,
+    ReconciliationBatch,
+    ReconciliationRecord,
   ],
   migrations: [fileURLToPath(new URL('../migrations/*.js', import.meta.url))],
   migrationsTableName: 'migrations',
