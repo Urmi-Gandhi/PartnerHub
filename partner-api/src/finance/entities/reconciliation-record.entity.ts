@@ -13,9 +13,11 @@ import { Payment } from '../../repayment/entities/payment.entity.js';
 import {
   ReconciliationRecordStatus,
   ReconciliationMismatchReason,
+  ReconciliationReviewStatus,
 } from '../reconciliation/reconciliation.enums.js';
 
 /** Stores the reconciliation result of an individual statement row. */
+@Index('IDX_reconciliation_batch_review', ['batchId', 'reviewStatus'])
 @Entity('reconciliation_records')
 @Index('UQ_reconciliation_batch_row', ['batchId', 'rowNumber'], {
   unique: true,
@@ -107,6 +109,35 @@ export class ReconciliationRecord {
     type: 'jsonb',
   })
   rawData!: Record<string, string>;
+
+  @Column({
+    name: 'review_status',
+    type: 'enum',
+    enum: ReconciliationReviewStatus,
+    default: ReconciliationReviewStatus.PENDING,
+  })
+  reviewStatus!: ReconciliationReviewStatus;
+
+  @Column({
+    name: 'resolution_note',
+    type: 'text',
+    nullable: true,
+  })
+  resolutionNote!: string | null;
+
+  @Column({
+    name: 'resolved_by',
+    type: 'uuid',
+    nullable: true,
+  })
+  resolvedBy!: string | null;
+
+  @Column({
+    name: 'resolved_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  resolvedAt!: Date | null;
 
   @CreateDateColumn({
     name: 'created_at',

@@ -1,65 +1,61 @@
-import { useEffect, useState } from 'react';
-import { apiRequest, ApiError } from '../services/api.service';
+import { useSearchParams } from 'react-router-dom';
 
-interface SettlementsResponse {
-  message: string;
-  settlements: unknown[];
-}
+import SettlementsDashboard from '../components/finance/SettlementsDashboard';
 
+import ReconciliationDashboard from '../components/finance/ReconciliationDashboard';
+
+import '../components/finance/finance.css';
+
+type FinanceSection = 'settlements' | 'reconciliation';
+
+/** Displays finance settlement and reconciliation sections. */
 export default function SettlementsPage() {
-  const [data, setData] = useState<SettlementsResponse | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState('');
+  const activeSection: FinanceSection =
+    searchParams.get('section') === 'reconciliation' ||
+    (!searchParams.has('section') && searchParams.has('batchId'))
+      ? 'reconciliation'
+      : 'settlements';
 
-  /** Retrieves settlement data from the protected finance API. */
-  useEffect(() => {
-    let cancelled = false;
+  /** Updates the selected finance section in the URL. */
+  function handleSectionChange(section: FinanceSection) {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
 
-    async function loadSettlements() {
-      try {
-        const response = await apiRequest<SettlementsResponse>('/finance/settlements');
+      next.set('section', section);
 
-        if (!cancelled) {
-          setData(response);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setError(error instanceof ApiError ? error.message : 'Unable to load settlements.');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void loadSettlements();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      return next;
+    });
+  }
 
   return (
-    <div>
-      <h2>Settlements</h2>
+    <div className="finance-page">
+      <h2>Settlements &amp; Recon</h2>
 
-      {isLoading && <p>Loading settlements...</p>}
+      <nav className="finance-tabs" aria-label="Finance sections">
+        <button
+          type="button"
+          aria-pressed={activeSection === 'settlements'}
+          className={activeSection === 'settlements' ? 'active' : ''}
+          onClick={() => handleSectionChange('settlements')}
+        >
+          Settlements
+        </button>
 
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
+        <button
+          type="button"
+          aria-pressed={activeSection === 'reconciliation'}
+          className={activeSection === 'reconciliation' ? 'active' : ''}
+          onClick={() => handleSectionChange('reconciliation')}
+        >
+          Reconciliation
+        </button>
+      </nav>
 
-      {data && (
-        <>
-          <p>{data.message}</p>
+      {activeSection === 'settlements' && <SettlementsDashboard />}
 
-          {data.settlements.length === 0 && <p>No settlements available yet.</p>}
-        </>
-      )}
+      {activeSection === 'reconciliation' && <ReconciliationDashboard />}
     </div>
   );
 }

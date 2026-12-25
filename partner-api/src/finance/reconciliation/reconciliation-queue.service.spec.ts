@@ -20,7 +20,10 @@ describe('ReconciliationQueueService', () => {
 
   const reviewQueue = {
     add: vi.fn(),
+    getJob: vi.fn(),
   };
+
+  const removeJob = vi.fn();
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -40,6 +43,12 @@ describe('ReconciliationQueueService', () => {
       >,
       reviewQueue as unknown as Queue<ReconciliationReviewJobData>,
     );
+
+    removeJob.mockResolvedValue(undefined);
+
+    reviewQueue.getJob.mockResolvedValue({
+      remove: removeJob,
+    });
   });
 
   it('queues reconciliation with a deterministic job ID', async () => {
@@ -104,5 +113,45 @@ describe('ReconciliationQueueService', () => {
     await expect(service.enqueueReview('batch-1', 'record-1')).rejects.toThrow(
       'Redis unavailable',
     );
+  });
+
+  describe('review job cleanup', () => {
+    it('removes an existing review job', async () => {
+      await service.removeReviewJob('record-1');
+
+      expect(reviewQueue.getJob).toHaveBeenCalledExactlyOnceWith(
+        'review-record-1',
+      );
+
+      expect(removeJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing when the review job does not exist', async () => {
+      reviewQueue.getJob.mockResolvedValue(undefined);
+
+      await expect(
+        service.removeReviewJob('record-1'),
+      ).resolves.toBeUndefined();
+
+      expect(removeJob).not.toHaveBeenCalled();
+    });
+
+    it('propagates queue lookup errors', async () => {
+      reviewQueue.getJob.mockRejectedValue(new Error('Redis unavailable'));
+
+      await expect(service.removeReviewJob('record-1')).rejects.toThrow(
+        'Redis unavailable',
+      );
+
+      expect(removeJob).not.toHaveBeenCalled();
+    });
+
+    it('propagates review job removal errors', async () => {
+      removeJob.mockRejectedValue(new Error('Unable to remove job'));
+
+      await expect(service.removeReviewJob('record-1')).rejects.toThrow(
+        'Unable to remove job',
+      );
+    });
   });
 });

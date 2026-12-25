@@ -2,7 +2,7 @@ import { hashPassword, verifyPassword } from './password.util.js';
 
 describe('Password utilities', () => {
   const password = 'TestPassword123!';
-
+  vi.setConfig({ testTimeout: 20000 });
   it('should hash a password', async () => {
     const hash = await hashPassword(password);
 

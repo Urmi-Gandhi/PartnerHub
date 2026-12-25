@@ -66,4 +66,13 @@ export class ReconciliationQueueService {
       },
     );
   }
+
+  /** Removes the review job after manual resolution. */
+  async removeReviewJob(recordId: string): Promise<void> {
+    const job = await this.reviewQueue.getJob(`review-${recordId}`);
+
+    if (job) {
+      await job.remove();
+    }
+  }
 }

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsInt, Min, Max } from 'class-validator';
+import { IsInt, Min, Max, IsEnum, IsOptional } from 'class-validator';
+import { ReconciliationReviewStatus } from '../reconciliation/reconciliation.enums.js';
 
 export class ReconciliationReviewQueryDto {
   @Type(() => Number)
@@ -13,4 +14,8 @@ export class ReconciliationReviewQueryDto {
   @Min(1)
   @Max(100)
   limit: number = 50;
+
+  @IsOptional()
+  @IsEnum(ReconciliationReviewStatus)
+  reviewStatus?: ReconciliationReviewStatus;
 }

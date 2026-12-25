@@ -258,6 +258,19 @@ async function handlePaymentRequest(req, res, paymentMethod) {
 
 /** Handles incoming HTTP requests. */
 async function handleRequest(req, res) {
+  if (req.method === 'GET' && req.url === '/health') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+    });
+
+    return res.end(
+      JSON.stringify({
+        status: 'ok',
+        service: 'mock-bank',
+      }),
+    );
+  }
+
   if (req.method === 'POST' && req.url === '/disbursements') {
     try {
       const body = await getRequestBody(req);

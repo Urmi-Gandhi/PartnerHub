@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -17,17 +18,23 @@ import { Loan } from '../loan/entities/loan.entity.js';
 import { PaymentService } from '../repayment/payment/payment.service.js';
 import { isPaymentEvent } from './interfaces/bank-webhook.interface.js';
 import type { BankWebhookPayload } from './interfaces/bank-webhook.interface.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { BUSINESS_EVENT_TOPIC } from '../events/events.constants.js';
+import { createLoanDisbursedEvent } from '../events/business-event.factory.js';
+import type { BusinessEvent } from '../events/interfaces/business-event.interface.js';
 
 @Injectable()
 export class WebhookService {
+  private readonly logger = new Logger(WebhookService.name);
+
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly disbursementService: DisbursementService,
     private readonly partnerNotificationService: PartnerNotificationService,
     private readonly paymentService: PaymentService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
-
   /** Validates event-specific webhook requirements. */
   validateBankEvent(payload: BankWebhookPayload): void {
     if (isPaymentEvent(payload)) {
@@ -148,15 +155,22 @@ export class WebhookService {
             duplicate: true,
           },
           notification: null,
+          businessEvents: [],
         };
       }
+
       let notification: PartnerDisbursementNotification | null = null;
+
+      const businessEvents: BusinessEvent[] = [];
 
       if (isPaymentEvent(payload)) {
         await this.paymentService.processPaymentResult(
           payload,
           manager,
           correlationId,
+          (event) => {
+            businessEvents.push(event);
+          },
         );
       } else {
         const previousLoan = await manager.findOne(Loan, {
@@ -175,18 +189,38 @@ export class WebhookService {
         if (shouldNotify && previousLoan) {
           const isSuccess = payload.event === 'disbursement.success';
 
-          notification = {
-            id: payload.id,
-            event: payload.event,
-            data: {
-              loanId: previousLoan.id,
-              partnerLoanRef: previousLoan.partnerLoanRef,
-              status: isSuccess ? 'DISBURSED' : 'DISBURSE_FAILED',
-              amount: previousLoan.amount,
-              utr: payload.data.utr ?? null,
-            },
-            createdAt: payload.createdAt,
-          };
+          if (isSuccess && payload.data.utr) {
+            businessEvents.push(
+              createLoanDisbursedEvent(
+                previousLoan.partnerId,
+                {
+                  loanId: previousLoan.id,
+                  partnerLoanRef: previousLoan.partnerLoanRef,
+                  disbursementId: payload.data.disbursementId,
+                  amount: previousLoan.amount,
+                  utr: payload.data.utr,
+                },
+                payload.createdAt,
+                correlationId,
+              ),
+            );
+          }
+
+          // Failed disbursements continue using direct notifications.
+          if (!isSuccess) {
+            notification = {
+              id: payload.id,
+              event: 'disbursement.failed',
+              data: {
+                loanId: previousLoan.id,
+                partnerLoanRef: previousLoan.partnerLoanRef,
+                status: 'DISBURSE_FAILED',
+                amount: previousLoan.amount,
+                utr: null,
+              },
+              createdAt: payload.createdAt,
+            };
+          }
         }
       }
       webhookEvent.status = WebhookEventStatus.PROCESSED;
@@ -202,8 +236,13 @@ export class WebhookService {
           duplicate,
         },
         notification,
+        businessEvents,
       };
     });
+    for (const event of result.businessEvents) {
+      await this.publishBusinessEvent(event);
+    }
+
     if (result.notification) {
       await this.partnerNotificationService.sendNotification(
         result.notification,
@@ -211,5 +250,17 @@ export class WebhookService {
     }
 
     return result.response;
+  }
+
+  /** Publishes an event after its database transaction commits. */
+  private async publishBusinessEvent(event: BusinessEvent): Promise<void> {
+    try {
+      await this.eventEmitter.emitAsync(BUSINESS_EVENT_TOPIC, event);
+    } catch (error) {
+      this.logger.error(
+        `Failed to publish business event ${event.id}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 }

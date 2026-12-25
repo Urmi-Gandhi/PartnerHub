@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 import { ReconciliationBatch } from '../entities/reconciliation-batch.entity.js';
 import { ReconciliationRecord } from '../entities/reconciliation-record.entity.js';
@@ -9,6 +14,7 @@ import {
   ReconciliationBatchStatus,
   ReconciliationRecordStatus,
   ReconciliationMismatchReason,
+  ReconciliationReviewStatus,
 } from './reconciliation.enums.js';
 import type {
   BankStatementRow,
@@ -231,8 +237,13 @@ export class ReconciliationService {
     });
   }
 
-  /** Retrieves unmatched and invalid records requiring review. */
-  async getReviewRecords(batchId: string, page = 1, limit = 50) {
+  /** Retrieves paginated reconciliation records for manual review. */
+  async getReviewRecords(
+    batchId: string,
+    page = 1,
+    limit = 50,
+    reviewStatus?: ReconciliationReviewStatus,
+  ) {
     await this.getBatch(batchId);
 
     const [records, total] = await this.dataSource
@@ -244,6 +255,7 @@ export class ReconciliationService {
             ReconciliationRecordStatus.UNMATCHED,
             ReconciliationRecordStatus.INVALID,
           ]),
+          ...(reviewStatus ? { reviewStatus } : {}),
         },
         order: {
           rowNumber: 'ASC',
@@ -259,5 +271,71 @@ export class ReconciliationService {
       limit,
       totalPages: Math.ceil(total / limit),
     };
+  }
+
+  /** Resolves a reconciliation exception without changing payment balances. */
+  async resolveRecord(
+    batchId: string,
+    recordId: string,
+    resolutionNote: string,
+    userId: string,
+  ): Promise<ReconciliationRecord> {
+    const note = resolutionNote.trim();
+
+    if (note.length < 5 || note.length > 1000) {
+      throw new BadRequestException(
+        'Resolution note must contain 5 to 1000 characters',
+      );
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const batch = await manager.findOne(ReconciliationBatch, {
+        where: { id: batchId },
+      });
+
+      if (!batch) {
+        throw new NotFoundException('Reconciliation batch not found');
+      }
+
+      if (batch.status !== ReconciliationBatchStatus.COMPLETED) {
+        throw new ConflictException(
+          'Only completed reconciliation batches can be reviewed',
+        );
+      }
+
+      const record = await manager.findOne(ReconciliationRecord, {
+        where: {
+          id: recordId,
+          batchId,
+        },
+        lock: {
+          mode: 'pessimistic_write',
+        },
+      });
+
+      if (!record) {
+        throw new NotFoundException('Reconciliation record not found');
+      }
+
+      if (record.status === ReconciliationRecordStatus.MATCHED) {
+        throw new BadRequestException(
+          'Matched records do not require resolution',
+        );
+      }
+
+      if (record.reviewStatus === ReconciliationReviewStatus.RESOLVED) {
+        throw new ConflictException(
+          'Reconciliation record is already resolved',
+        );
+      }
+
+      record.reviewStatus = ReconciliationReviewStatus.RESOLVED;
+
+      record.resolutionNote = note;
+      record.resolvedBy = userId;
+      record.resolvedAt = new Date();
+
+      return manager.save(ReconciliationRecord, record);
+    });
   }
 }

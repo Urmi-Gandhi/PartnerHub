@@ -18,6 +18,7 @@ import { PaymentMethod } from '../enums/payment-method.enum.js';
 import { ConflictException } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import type { BankPaymentEvent } from './payment.interface.js';
+import { BusinessEventType } from '../../events/events.constants.js';
 
 describe('PaymentService', () => {
   let service: PaymentService;
@@ -35,7 +36,7 @@ describe('PaymentService', () => {
   const save = vi.fn();
   const getRepository = vi.fn();
   const createLog = vi.fn();
-
+  const find = vi.fn();
   const getExists = vi.fn();
 
   const queryBuilder = {
@@ -82,6 +83,8 @@ describe('PaymentService', () => {
 
     loan = Object.assign(new Loan(), {
       id: 'loan-id',
+      partnerId: 'partner-id',
+      partnerLoanRef: 'PARTNER-LOAN-001',
       status: 'DISBURSED',
     });
 
@@ -132,6 +135,14 @@ describe('PaymentService', () => {
       return data;
     });
 
+    find.mockImplementation(() => {
+      const allocations = create.mock.calls
+        .filter(([entity]) => entity === Allocation)
+        .map(([, data]) => Object.assign(new Allocation(), data));
+
+      return Promise.resolve(allocations);
+    });
+
     save.mockImplementation((entity: unknown) => Promise.resolve(entity));
 
     getExists.mockResolvedValue(true);
@@ -144,6 +155,7 @@ describe('PaymentService', () => {
 
     manager = {
       findOne,
+      find,
       create,
       save,
       getRepository,
@@ -617,6 +629,129 @@ describe('PaymentService', () => {
       ).rejects.toThrow('Payment event and status do not match');
 
       expect(save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('payment allocation events', () => {
+    it('should capture PaymentAllocated with all lender allocations', async () => {
+      const event = createPaymentEvent(40000);
+
+      const onAllocated = vi.fn();
+
+      await service.processPaymentResult(
+        event,
+        manager,
+        correlationId,
+        onAllocated,
+      );
+
+      expect(find).toHaveBeenCalledWith(Allocation, {
+        where: {
+          paymentId: 'payment-id',
+        },
+      });
+
+      expect(onAllocated).toHaveBeenCalledExactlyOnceWith({
+        id: 'payment-allocated-payment-id',
+        type: BusinessEventType.PAYMENT_ALLOCATED,
+        version: 1,
+        partnerId: loan.partnerId,
+        occurredAt: event.createdAt,
+        correlationId,
+        data: {
+          loanId: loan.id,
+          partnerLoanRef: loan.partnerLoanRef,
+          paymentId: 'payment-id',
+          emiId: emi.id,
+          transactionReference: event.data.transactionReference,
+          amount: 40000,
+          allocations: [
+            {
+              component: AllocationComponent.PENALTY,
+              lenderType: LenderType.BANK,
+              amount: 4000,
+            },
+            {
+              component: AllocationComponent.PENALTY,
+              lenderType: LenderType.NBFC,
+              amount: 1000,
+            },
+            {
+              component: AllocationComponent.INTEREST,
+              lenderType: LenderType.BANK,
+              amount: 8000,
+            },
+            {
+              component: AllocationComponent.INTEREST,
+              lenderType: LenderType.NBFC,
+              amount: 2000,
+            },
+            {
+              component: AllocationComponent.PRINCIPAL,
+              lenderType: LenderType.BANK,
+              amount: 20000,
+            },
+            {
+              component: AllocationComponent.PRINCIPAL,
+              lenderType: LenderType.NBFC,
+              amount: 5000,
+            },
+          ],
+        },
+      });
+    });
+
+    it('should not capture an event for failed payments', async () => {
+      const onAllocated = vi.fn();
+
+      await service.processPaymentResult(
+        createPaymentEvent(40000, 'FAILED'),
+        manager,
+        correlationId,
+        onAllocated,
+      );
+
+      expect(onAllocated).not.toHaveBeenCalled();
+
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('should not capture an event for duplicate payments', async () => {
+      const event = createPaymentEvent();
+
+      existingPayment = createExistingPayment(event);
+
+      const onAllocated = vi.fn();
+
+      await service.processPaymentResult(
+        event,
+        manager,
+        correlationId,
+        onAllocated,
+      );
+
+      expect(onAllocated).not.toHaveBeenCalled();
+
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('should not capture an event when payment persistence fails', async () => {
+      const onAllocated = vi.fn();
+
+      save.mockRejectedValueOnce(new Error('Database connection failed'));
+
+      await expect(
+        service.processPaymentResult(
+          createPaymentEvent(),
+          manager,
+          correlationId,
+          onAllocated,
+        ),
+      ).rejects.toThrow('Database connection failed');
+
+      expect(onAllocated).not.toHaveBeenCalled();
+
+      expect(find).not.toHaveBeenCalled();
     });
   });
 

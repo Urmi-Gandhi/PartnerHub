@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { ReconciliationController } from './reconciliation.controller.js';
 import { ReconciliationService } from './reconciliation.service.js';
 import { ReconciliationQueueService } from './reconciliation-queue.service.js';
-import { ReconciliationBatchStatus } from './reconciliation.enums.js';
+import {
+  ReconciliationBatchStatus,
+  ReconciliationReviewStatus,
+} from './reconciliation.enums.js';
+
+import type { AuthenticatedRequest } from '../../auth/interfaces/authenticated-request.interface.js';
+import { UserRole } from '../../user/enums/user-role.enum.js';
 
 describe('ReconciliationController', () => {
   let controller: ReconciliationController;
@@ -22,10 +28,12 @@ describe('ReconciliationController', () => {
     getBatch: vi.fn(),
     getReviewRecords: vi.fn(),
     markBatchFailed: vi.fn(),
+    resolveRecord: vi.fn(),
   };
 
   const queueService = {
     enqueueReconciliation: vi.fn(),
+    removeReviewJob: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -46,6 +54,8 @@ describe('ReconciliationController', () => {
     queueService.enqueueReconciliation.mockResolvedValue(
       'reconciliation-batch-1',
     );
+
+    queueService.removeReviewJob.mockResolvedValue(undefined);
 
     controller = new ReconciliationController(
       reconciliationService as unknown as ReconciliationService,
@@ -175,6 +185,106 @@ describe('ReconciliationController', () => {
       'batch-1',
       2,
       20,
+      undefined,
     );
+  });
+
+  describe('record resolution', () => {
+    const request = {
+      user: {
+        sub: 'finance-user-1',
+        email: 'finance@example.com',
+        role: UserRole.FINANCE,
+      },
+    } as AuthenticatedRequest;
+
+    const input = {
+      resolutionNote: 'Duplicate statement entry verified.',
+    };
+
+    const resolvedRecord = {
+      id: 'record-1',
+      batchId: 'batch-1',
+      reviewStatus: ReconciliationReviewStatus.RESOLVED,
+      resolutionNote: input.resolutionNote,
+      resolvedBy: request.user.sub,
+    };
+
+    beforeEach(() => {
+      reconciliationService.resolveRecord.mockResolvedValue({
+        ...resolvedRecord,
+      });
+    });
+
+    it('resolves a record using the authenticated user ID', async () => {
+      const result = await controller.resolveRecord(
+        'batch-1',
+        'record-1',
+        input,
+        request,
+      );
+
+      expect(result).toEqual({
+        message: 'Reconciliation record resolved successfully',
+        record: resolvedRecord,
+      });
+
+      expect(
+        reconciliationService.resolveRecord,
+      ).toHaveBeenCalledExactlyOnceWith(
+        'batch-1',
+        'record-1',
+        input.resolutionNote,
+        request.user.sub,
+      );
+
+      expect(queueService.removeReviewJob).toHaveBeenCalledExactlyOnceWith(
+        'record-1',
+      );
+    });
+
+    it('preserves successful resolution when queue cleanup fails', async () => {
+      queueService.removeReviewJob.mockRejectedValue(
+        new Error('Redis unavailable'),
+      );
+
+      const result = await controller.resolveRecord(
+        'batch-1',
+        'record-1',
+        input,
+        request,
+      );
+
+      expect(result.record).toEqual(resolvedRecord);
+    });
+
+    it('does not remove the review job when resolution fails', async () => {
+      reconciliationService.resolveRecord.mockRejectedValue(
+        new Error('Record already resolved'),
+      );
+
+      await expect(
+        controller.resolveRecord('batch-1', 'record-1', input, request),
+      ).rejects.toThrow('Record already resolved');
+
+      expect(queueService.removeReviewJob).not.toHaveBeenCalled();
+    });
+
+    it('forwards the review status filter', async () => {
+      await controller.getReviewRecords('batch-1', {
+        page: 1,
+        limit: 20,
+        reviewStatus: ReconciliationReviewStatus.RESOLVED,
+      });
+
+      expect(
+        reconciliationService.getReviewRecords,
+      ).toHaveBeenCalledExactlyOnceWith(
+        'batch-1',
+        1,
+        20,
+        ReconciliationReviewStatus.RESOLVED,
+      );
+    });
   });
 });

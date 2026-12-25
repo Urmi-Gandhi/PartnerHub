@@ -13,6 +13,9 @@ import {
   HttpStatus,
   ServiceUnavailableException,
   Logger,
+  Req,
+  Body,
+  Patch,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { rm } from 'node:fs/promises';
@@ -24,6 +27,9 @@ import { ReconciliationService } from './reconciliation.service.js';
 import { ReconciliationQueueService } from './reconciliation-queue.service.js';
 import { reconciliationUploadOptions } from './reconciliation-upload.config.js';
 import { ReconciliationReviewQueryDto } from '../dto/reconciliation-review-query.dto.js';
+import type { AuthenticatedRequest } from '../../auth/interfaces/authenticated-request.interface.js';
+
+import { ResolveReconciliationRecordDto } from '../dto/resolve-reconciliation-record.dto.js';
 
 @Controller('finance/reconciliation')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -118,6 +124,36 @@ export class ReconciliationController {
       batchId,
       query.page,
       query.limit,
+      query.reviewStatus,
     );
+  }
+
+  /** Resolves an unmatched or invalid reconciliation record. */
+  @Patch(':batchId/records/:recordId/resolve')
+  async resolveRecord(
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('recordId', ParseUUIDPipe) recordId: string,
+    @Body() input: ResolveReconciliationRecordDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const record = await this.reconciliationService.resolveRecord(
+      batchId,
+      recordId,
+      input.resolutionNote,
+      request.user.sub,
+    );
+
+    try {
+      await this.queueService.removeReviewJob(recordId);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to remove review job for record ${recordId}: ${String(error)}`,
+      );
+    }
+
+    return {
+      message: 'Reconciliation record resolved successfully',
+      record,
+    };
   }
 }

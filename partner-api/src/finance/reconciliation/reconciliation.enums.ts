@@ -18,3 +18,8 @@ export enum ReconciliationMismatchReason {
   DUPLICATE_UTR = 'DuplicateUtr',
   INVALID_ROW = 'InvalidRow',
 }
+
+export enum ReconciliationReviewStatus {
+  PENDING = 'Pending',
+  RESOLVED = 'Resolved',
+}

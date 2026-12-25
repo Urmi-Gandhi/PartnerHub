@@ -9,6 +9,7 @@ import {
   ReconciliationBatchStatus,
   ReconciliationRecordStatus,
   ReconciliationMismatchReason,
+  ReconciliationReviewStatus,
 } from './reconciliation.enums.js';
 import type { BankStatementRow } from './reconciliation.interface.js';
 
@@ -56,13 +57,23 @@ describe('ReconciliationService', () => {
     matchPayment: vi.fn(),
   };
 
+  const manager = {
+    findOne: vi.fn(),
+    save: vi.fn(),
+  };
+
   const dataSource = {
     getRepository: vi.fn(),
+    transaction: vi.fn(),
   };
 
   beforeEach(() => {
     vi.resetAllMocks();
-
+    dataSource.transaction.mockImplementation(
+      async (
+        callback: (transactionManager: typeof manager) => Promise<unknown>,
+      ) => callback(manager),
+    );
     batchRepository.create.mockImplementation((value: object) => value);
 
     batchRepository.save.mockResolvedValue(batch);
@@ -362,6 +373,233 @@ describe('ReconciliationService', () => {
       matchedRows: 100,
       unmatchedRows: 0,
       invalidRows: 0,
+    });
+  });
+
+  it.each([
+    ReconciliationReviewStatus.PENDING,
+    ReconciliationReviewStatus.RESOLVED,
+  ])('filters review records by %s status', async (reviewStatus) => {
+    recordRepository.findAndCount.mockResolvedValue([[], 0]);
+
+    await service.getReviewRecords(batchId, 1, 50, reviewStatus);
+
+    expect(recordRepository.findAndCount).toHaveBeenCalledWith({
+      where: {
+        batchId,
+        status: In([
+          ReconciliationRecordStatus.UNMATCHED,
+          ReconciliationRecordStatus.INVALID,
+        ]),
+        reviewStatus,
+      },
+      order: {
+        rowNumber: 'ASC',
+      },
+      skip: 0,
+      take: 50,
+    });
+  });
+
+  describe('record resolution', () => {
+    const recordId = 'record-1';
+    const userId = 'finance-user-1';
+    const note = 'Duplicate statement entry verified.';
+
+    const completedBatch = {
+      ...batch,
+      status: ReconciliationBatchStatus.COMPLETED,
+    };
+
+    const pendingRecord = {
+      id: recordId,
+      batchId,
+      utr: 'NEFT-001',
+      amount: 40000,
+      paymentId: null,
+      status: ReconciliationRecordStatus.UNMATCHED,
+      mismatchReason: ReconciliationMismatchReason.DUPLICATE_UTR,
+      reviewStatus: ReconciliationReviewStatus.PENDING,
+      resolutionNote: null,
+      resolvedBy: null,
+      resolvedAt: null,
+    };
+
+    beforeEach(() => {
+      manager.findOne.mockImplementation(async (entity: unknown) => {
+        if (entity === ReconciliationBatch) {
+          return { ...completedBatch };
+        }
+
+        if (entity === ReconciliationRecord) {
+          return { ...pendingRecord };
+        }
+
+        throw new Error('Unexpected entity');
+      });
+
+      manager.save.mockImplementation(
+        async (_entity: unknown, value: object) => value,
+      );
+    });
+
+    it('resolves an unmatched record', async () => {
+      const result = await service.resolveRecord(
+        batchId,
+        recordId,
+        note,
+        userId,
+      );
+
+      expect(result).toMatchObject({
+        ...pendingRecord,
+        reviewStatus: ReconciliationReviewStatus.RESOLVED,
+        resolutionNote: note,
+        resolvedBy: userId,
+        resolvedAt: expect.any(Date),
+      });
+
+      expect(manager.findOne).toHaveBeenCalledWith(ReconciliationRecord, {
+        where: {
+          id: recordId,
+          batchId,
+        },
+        lock: {
+          mode: 'pessimistic_write',
+        },
+      });
+
+      expect(manager.save).toHaveBeenCalledExactlyOnceWith(
+        ReconciliationRecord,
+        result,
+      );
+    });
+
+    it('resolves an invalid record', async () => {
+      manager.findOne
+        .mockResolvedValueOnce(completedBatch)
+        .mockResolvedValueOnce({
+          ...pendingRecord,
+          status: ReconciliationRecordStatus.INVALID,
+          mismatchReason: ReconciliationMismatchReason.INVALID_ROW,
+          amount: null,
+        });
+
+      const result = await service.resolveRecord(
+        batchId,
+        recordId,
+        note,
+        userId,
+      );
+
+      expect(result).toMatchObject({
+        status: ReconciliationRecordStatus.INVALID,
+        mismatchReason: ReconciliationMismatchReason.INVALID_ROW,
+        reviewStatus: ReconciliationReviewStatus.RESOLVED,
+        amount: null,
+      });
+    });
+
+    it('trims the resolution note', async () => {
+      const result = await service.resolveRecord(
+        batchId,
+        recordId,
+        `  ${note}  `,
+        userId,
+      );
+
+      expect(result.resolutionNote).toBe(note);
+    });
+
+    it.each(['', '   ', 'abc', 'A'.repeat(1001)])(
+      'rejects an invalid resolution note',
+      async (invalidNote) => {
+        await expect(
+          service.resolveRecord(batchId, recordId, invalidNote, userId),
+        ).rejects.toThrow('Resolution note must contain 5 to 1000 characters');
+
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(manager.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects an unknown batch', async () => {
+      manager.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow('Reconciliation batch not found');
+
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ReconciliationBatchStatus.PENDING,
+      ReconciliationBatchStatus.PROCESSING,
+      ReconciliationBatchStatus.FAILED,
+    ])('rejects a batch with status %s', async (status) => {
+      manager.findOne.mockResolvedValueOnce({
+        ...completedBatch,
+        status,
+      });
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow(
+        'Only completed reconciliation batches can be reviewed',
+      );
+
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown record', async () => {
+      manager.findOne
+        .mockResolvedValueOnce(completedBatch)
+        .mockResolvedValueOnce(null);
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow('Reconciliation record not found');
+
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects a matched record', async () => {
+      manager.findOne
+        .mockResolvedValueOnce(completedBatch)
+        .mockResolvedValueOnce({
+          ...pendingRecord,
+          status: ReconciliationRecordStatus.MATCHED,
+        });
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow('Matched records do not require resolution');
+
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects an already resolved record', async () => {
+      manager.findOne
+        .mockResolvedValueOnce(completedBatch)
+        .mockResolvedValueOnce({
+          ...pendingRecord,
+          reviewStatus: ReconciliationReviewStatus.RESOLVED,
+        });
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow('Reconciliation record is already resolved');
+
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('propagates database save errors', async () => {
+      manager.save.mockRejectedValue(new Error('Database unavailable'));
+
+      await expect(
+        service.resolveRecord(batchId, recordId, note, userId),
+      ).rejects.toThrow('Database unavailable');
     });
   });
 });

@@ -12,6 +12,7 @@ export default defineConfig({
     env: {
       NODE_ENV: 'test',
       DB_DATABASE: 'partnerhub_test',
+      SQS_QUEUE_NAME: 'partnerhub-events-test',
     },
   },
 });

@@ -20,6 +20,8 @@ import type { BankPaymentData, BankPaymentEvent } from './payment.interface.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { AuditActorType } from '../../audit/entities/audit-log.entity.js';
 import { QueryFailedError } from 'typeorm';
+import { createPaymentAllocatedEvent } from '../../events/business-event.factory.js';
+import type { PaymentAllocatedEvent } from '../../events/interfaces/business-event.interface.js';
 
 @Injectable()
 export class PaymentService {
@@ -33,6 +35,7 @@ export class PaymentService {
     payload: BankPaymentEvent,
     manager: EntityManager,
     correlationId: string | null,
+    onAllocated?: (event: PaymentAllocatedEvent) => void,
   ): Promise<Payment> {
     const { data } = payload;
     const isSuccess = payload.event === 'payment.received';
@@ -104,6 +107,36 @@ export class PaymentService {
       },
       manager,
     );
+
+    if (isSuccess && onAllocated) {
+      const allocations = await manager.find(Allocation, {
+        where: {
+          paymentId: payment.id,
+        },
+      });
+
+      const event = createPaymentAllocatedEvent(
+        loan.partnerId,
+        {
+          loanId: loan.id,
+          partnerLoanRef: loan.partnerLoanRef,
+          paymentId: payment.id,
+          emiId: payment.emiId,
+          transactionReference: data.transactionReference,
+          amount: payment.amount,
+
+          allocations: allocations.map((allocation) => ({
+            component: allocation.component,
+            lenderType: allocation.lenderType,
+            amount: allocation.amount,
+          })),
+        },
+        payload.createdAt,
+        correlationId,
+      );
+
+      onAllocated(event);
+    }
 
     return payment;
   }

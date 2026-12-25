@@ -45,6 +45,18 @@ export const envValidationSchema = Joi.object({
   PARTNER_WEBHOOK_TIMEOUT_MS: Joi.number().integer().positive().default(5000),
 
   PARTNER_WEBHOOK_MAX_RETRIES: Joi.number().integer().min(0).max(2).default(2),
+
+  AWS_REGION: Joi.string().default('ap-south-1'),
+
+  AWS_ACCESS_KEY_ID: Joi.string().default('test'),
+
+  AWS_SECRET_ACCESS_KEY: Joi.string().default('test'),
+
+  SQS_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .default('http://127.0.0.1:4566'),
+
+  SQS_QUEUE_NAME: Joi.string().default('partnerhub-events'),
 })
   .unknown(true)
   .prefs({

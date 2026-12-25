@@ -28,6 +28,7 @@ import {
   ReconciliationBatchStatus,
   ReconciliationRecordStatus,
   ReconciliationMismatchReason,
+  ReconciliationReviewStatus,
 } from '../src/finance/reconciliation/reconciliation.enums.js';
 import {
   RECONCILIATION_QUEUE,
@@ -177,6 +178,36 @@ describe('Bank statement reconciliation (e2e)', () => {
       where: { batchId },
       order: { rowNumber: 'ASC' },
     });
+  }
+
+  /** Creates a completed batch containing reconciliation exceptions. */
+  async function createReviewBatch() {
+    const csv = [
+      'utr,amount',
+      `${successfulPayment.transactionReference},400.00`,
+      `${successfulPayment.transactionReference},400.00`,
+      `UNKNOWN-${randomUUID()},100.00`,
+      'INVALID-UTR,abc',
+    ].join('\n');
+
+    const batchId = await uploadStatement(csv);
+
+    await waitForJob(batchId);
+
+    const records = await getRecords(batchId);
+
+    return {
+      batchId,
+      matchedRecord: records[0],
+      duplicateRecord: records[1],
+      unmatchedRecord: records[2],
+      invalidRecord: records[3],
+    };
+  }
+
+  /** Builds the endpoint for resolving a reconciliation record. */
+  function getResolveUrl(batchId: string, recordId: string): string {
+    return `/finance/reconciliation/${batchId}/records/${recordId}/resolve`;
   }
 
   beforeAll(async () => {
@@ -629,6 +660,287 @@ describe('Bank statement reconciliation (e2e)', () => {
     }
 
     expect(reviewJobs).toHaveLength(2);
+  });
+
+  describe('manual reconciliation resolution', () => {
+    const resolutionNote = 'Duplicate statement entry verified by finance.';
+
+    it('resolves an unmatched record and removes its Redis review job', async () => {
+      const { batchId, duplicateRecord } = await createReviewBatch();
+
+      const paymentBefore = await dataSource
+        .getRepository(Payment)
+        .findOneByOrFail({
+          id: successfulPayment.id,
+        });
+
+      const batchBefore = await dataSource
+        .getRepository(ReconciliationBatch)
+        .findOneByOrFail({ id: batchId });
+
+      expect(
+        await reviewQueue.getJob(`review-${duplicateRecord.id}`),
+      ).toBeDefined();
+
+      const response = await request(app.getHttpServer())
+        .patch(getResolveUrl(batchId, duplicateRecord.id))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(200);
+
+      expect(response.body).toMatchObject({
+        message: 'Reconciliation record resolved successfully',
+        record: {
+          id: duplicateRecord.id,
+          status: ReconciliationRecordStatus.UNMATCHED,
+          mismatchReason: ReconciliationMismatchReason.DUPLICATE_UTR,
+          reviewStatus: ReconciliationReviewStatus.RESOLVED,
+          resolutionNote,
+          resolvedBy: userIds[0],
+          resolvedAt: expect.any(String),
+        },
+      });
+
+      const persistedRecord = await dataSource
+        .getRepository(ReconciliationRecord)
+        .findOneByOrFail({
+          id: duplicateRecord.id,
+        });
+
+      expect(persistedRecord).toMatchObject({
+        reviewStatus: ReconciliationReviewStatus.RESOLVED,
+        resolutionNote,
+        resolvedBy: userIds[0],
+        resolvedAt: expect.any(Date),
+        paymentId: null,
+        amount: duplicateRecord.amount,
+        status: duplicateRecord.status,
+        mismatchReason: duplicateRecord.mismatchReason,
+      });
+
+      expect(
+        await reviewQueue.getJob(`review-${duplicateRecord.id}`),
+      ).toBeUndefined();
+
+      const paymentAfter = await dataSource
+        .getRepository(Payment)
+        .findOneByOrFail({
+          id: successfulPayment.id,
+        });
+
+      const batchAfter = await dataSource
+        .getRepository(ReconciliationBatch)
+        .findOneByOrFail({ id: batchId });
+
+      expect(paymentAfter).toEqual(paymentBefore);
+      expect(batchAfter).toEqual(batchBefore);
+    });
+
+    it('filters pending and resolved review records', async () => {
+      const { batchId, duplicateRecord } = await createReviewBatch();
+
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(batchId, duplicateRecord.id))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(200);
+
+      const pendingResponse = await request(app.getHttpServer())
+        .get(`/finance/reconciliation/${batchId}/review?reviewStatus=Pending`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .expect(200);
+
+      expect(pendingResponse.body).toMatchObject({
+        total: 2,
+        records: [
+          expect.objectContaining({
+            reviewStatus: ReconciliationReviewStatus.PENDING,
+          }),
+          expect.objectContaining({
+            reviewStatus: ReconciliationReviewStatus.PENDING,
+          }),
+        ],
+      });
+
+      const resolvedResponse = await request(app.getHttpServer())
+        .get(`/finance/reconciliation/${batchId}/review?reviewStatus=Resolved`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .expect(200);
+
+      expect(resolvedResponse.body).toMatchObject({
+        total: 1,
+        records: [
+          expect.objectContaining({
+            id: duplicateRecord.id,
+            reviewStatus: ReconciliationReviewStatus.RESOLVED,
+          }),
+        ],
+      });
+    });
+
+    it('resolves an invalid record without modifying its original result', async () => {
+      const { batchId, invalidRecord } = await createReviewBatch();
+
+      const response = await request(app.getHttpServer())
+        .patch(getResolveUrl(batchId, invalidRecord.id))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({
+          resolutionNote: 'Invalid statement row confirmed by finance.',
+        })
+        .expect(200);
+
+      expect(response.body).toMatchObject({
+        record: {
+          status: ReconciliationRecordStatus.INVALID,
+          mismatchReason: ReconciliationMismatchReason.INVALID_ROW,
+          amount: null,
+          paymentId: null,
+          reviewStatus: ReconciliationReviewStatus.RESOLVED,
+        },
+      });
+
+      expect(
+        await reviewQueue.getJob(`review-${invalidRecord.id}`),
+      ).toBeUndefined();
+    });
+
+    it('rejects resolution of a matched record', async () => {
+      const { batchId, matchedRecord } = await createReviewBatch();
+
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(batchId, matchedRecord.id))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(400);
+    });
+
+    it('rejects repeated resolution of the same record', async () => {
+      const { batchId, duplicateRecord } = await createReviewBatch();
+
+      const url = getResolveUrl(batchId, duplicateRecord.id);
+
+      await request(app.getHttpServer())
+        .patch(url)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .patch(url)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({
+          resolutionNote: 'Attempt to overwrite resolution.',
+        })
+        .expect(409);
+
+      const record = await dataSource
+        .getRepository(ReconciliationRecord)
+        .findOneByOrFail({
+          id: duplicateRecord.id,
+        });
+
+      expect(record.resolutionNote).toBe(resolutionNote);
+    });
+
+    it('allows only one concurrent resolution', async () => {
+      const { batchId, duplicateRecord } = await createReviewBatch();
+
+      const url = getResolveUrl(batchId, duplicateRecord.id);
+
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, (_, index) =>
+          request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${financeToken}`)
+            .send({
+              resolutionNote: `Concurrent resolution ${index}`,
+            }),
+        ),
+      );
+
+      expect(
+        responses.filter((response) => response.status === 200),
+      ).toHaveLength(1);
+
+      expect(
+        responses.filter((response) => response.status === 409),
+      ).toHaveLength(4);
+
+      const record = await dataSource
+        .getRepository(ReconciliationRecord)
+        .findOneByOrFail({
+          id: duplicateRecord.id,
+        });
+
+      expect(record.reviewStatus).toBe(ReconciliationReviewStatus.RESOLVED);
+
+      expect(
+        await reviewQueue.getJob(`review-${duplicateRecord.id}`),
+      ).toBeUndefined();
+    });
+
+    it('rejects resolution of an unknown record', async () => {
+      const { batchId } = await createReviewBatch();
+
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(batchId, randomUUID()))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(404);
+    });
+
+    it('rejects resolution before batch completion', async () => {
+      const batch = await reconciliationService.createBatch(
+        'pending-statement.csv',
+      );
+
+      batchIds.add(batch.id);
+
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(batch.id, randomUUID()))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send({ resolutionNote })
+        .expect(409);
+    });
+
+    it.each([
+      {},
+      { resolutionNote: '' },
+      { resolutionNote: '   ' },
+      { resolutionNote: 'abc' },
+      { resolutionNote: 12345 },
+      { resolutionNote: 'A'.repeat(1001) },
+    ])('rejects invalid resolution input', async (input) => {
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(randomUUID(), randomUUID()))
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send(input)
+        .expect(400);
+    });
+
+    it('rejects an invalid review status filter', async () => {
+      await request(app.getHttpServer())
+        .get(
+          `/finance/reconciliation/${randomUUID()}/review?reviewStatus=Unknown`,
+        )
+        .set('Authorization', `Bearer ${financeToken}`)
+        .expect(400);
+    });
+
+    it('rejects unauthenticated resolution requests', async () => {
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(randomUUID(), randomUUID()))
+        .send({ resolutionNote })
+        .expect(401);
+    });
+
+    it('rejects resolution requests from OPS users', async () => {
+      await request(app.getHttpServer())
+        .patch(getResolveUrl(randomUUID(), randomUUID()))
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({ resolutionNote })
+        .expect(403);
+    });
   });
 
   it('reconciles a 10000-row bank statement', async () => {

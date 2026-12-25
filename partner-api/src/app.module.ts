@@ -22,6 +22,10 @@ import { RedisModule } from './redis/redis.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { BullModule } from '@nestjs/bullmq';
 
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { EventsModule } from './events/events.module.js';
+import { HealthModule } from './health/health.module.js';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -73,6 +77,9 @@ import { BullModule } from '@nestjs/bullmq';
     FinanceModule,
     RedisModule,
     ScheduleModule.forRoot(),
+    EventEmitterModule.forRoot(),
+    EventsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -42,11 +42,67 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
     }
 
+    if (
+      request.method === 'GET' &&
+      request.path === '/health' &&
+      status === HttpStatus.SERVICE_UNAVAILABLE &&
+      exception instanceof HttpException
+    ) {
+      const healthResponse = exception.getResponse();
+
+      if (
+        typeof healthResponse === 'object' &&
+        healthResponse !== null &&
+        'status' in healthResponse &&
+        healthResponse.status === 'error' &&
+        'details' in healthResponse
+      ) {
+        response.status(status).json({
+          status: 'error',
+          info: this.sanitizeHealthIndicators(
+            'info' in healthResponse ? healthResponse.info : {},
+          ),
+          error: this.sanitizeHealthIndicators(
+            'error' in healthResponse ? healthResponse.error : {},
+          ),
+          details: this.sanitizeHealthIndicators(healthResponse.details),
+        });
+
+        return;
+      }
+    }
+
     response.status(status).json({
       errorCode,
       message,
       correlationId,
     });
+  }
+
+  /** Preserves health indicator statuses without exposing internal errors. */
+  private sanitizeHealthIndicators(
+    indicators: unknown,
+  ): Record<string, { status: 'up' | 'down' }> {
+    if (typeof indicators !== 'object' || indicators === null) {
+      return {};
+    }
+
+    const result: Record<string, { status: 'up' | 'down' }> = {};
+
+    for (const [key, value] of Object.entries(indicators)) {
+      if (
+        typeof value === 'object' &&
+        value !== null &&
+        'status' in value &&
+        (value.status === 'up' || value.status === 'down')
+      ) {
+        result[key] = {
+          status: value.status,
+        };
+      }
+    }
+
+    return result;
   }
 
   /** Maps HTTP status codes to application error codes. */

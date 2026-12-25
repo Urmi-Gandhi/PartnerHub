@@ -28,6 +28,21 @@ services:
       timeout: 5s
       retries: 5
 
+  localstack:
+    image: localstack/localstack:4.0.3
+    environment:
+      SERVICES: sqs
+      DEBUG: 0
+      AWS_DEFAULT_REGION: ap-south-1
+      SQS_ENDPOINT_STRATEGY: path
+    ports:
+      - '127.0.0.1:4566:4566'
+    healthcheck:
+      test: ['CMD-SHELL', 'awslocal sqs list-queues --region ap-south-1 || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres_data:
   redis_data:
