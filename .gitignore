@@ -35,4 +35,7 @@ dist-test/
 /event-consumer/node_modules/
 /event-consumer/.env
 
+# Generated test coverage reports
+**/coverage/
+
 requirements
