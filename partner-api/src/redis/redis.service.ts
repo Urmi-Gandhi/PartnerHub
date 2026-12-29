@@ -47,6 +47,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return this.client.incr(key);
   }
 
+  /** Atomically increments a counter with a fixed expiry window. */
+  async incrementWithExpiry(key: string, ttlSeconds: number): Promise<number> {
+    const script = `
+    local count = redis.call('INCR', KEYS[1])
+
+    if count == 1 then
+      redis.call('EXPIRE', KEYS[1], ARGV[1])
+    end
+
+    return count
+  `;
+
+    const result = await this.client.eval(script, 1, key, ttlSeconds);
+
+    return Number(result);
+  }
+
   /** Retrieves a Redis value by its key. */
   async get(key: string): Promise<string | null> {
     return this.client.get(key);

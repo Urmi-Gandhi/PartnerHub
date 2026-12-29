@@ -11,6 +11,7 @@ import {
 import type { Relation } from 'typeorm';
 import { Partner } from '../../partner/entities/partner.entity.js';
 import type { LoanStatus } from '../interfaces/loan.interface.js';
+import { panEncryptionTransformer } from '../../common/transformers/pan-encryption.transformer.js';
 
 /** Represents a loan submitted by a partner organization. */
 @Entity('loans')
@@ -44,11 +45,12 @@ export class Loan {
   })
   partnerLoanRef: string | null;
 
+  /** Borrower PAN encrypted at rest using AES-256-GCM. */
   @Column({
     name: 'borrower_pan',
-    type: 'varchar',
-    length: 10,
+    type: 'text',
     nullable: true,
+    transformer: panEncryptionTransformer,
   })
   borrowerPan: string | null;
 

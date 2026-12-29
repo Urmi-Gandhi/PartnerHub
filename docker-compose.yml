@@ -43,6 +43,59 @@ services:
       timeout: 5s
       retries: 10
 
+  mock-bank:
+    image: partnerhub-mock-bank:local
+    build:
+      context: .
+      dockerfile: mock-bank/Dockerfile
+    environment:
+      WEBHOOK_URL: http://partner-api:3000/webhooks/bank
+      WEBHOOK_SECRET: ${BANK_WEBHOOK_SECRET:?BANK_WEBHOOK_SECRET is required}
+    ports:
+      - '127.0.0.1:4000:4000'
+
+  partner-api:
+    image: partnerhub-api:local
+    build:
+      context: .
+      dockerfile: partner-api/Dockerfile
+    env_file:
+      - partner-api/.env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: postgres
+      REDIS_HOST: redis
+      BANK_BASE_URL: http://mock-bank:4000
+      SQS_ENDPOINT: http://localstack:4566
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+      mock-bank:
+        condition: service_started
+    volumes:
+      - reconciliation_uploads:/app/partner-api/uploads
+
+  partner-console:
+    image: partnerhub-console:local
+    build:
+      context: .
+      dockerfile: partner-console/Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_PARTNER_ID: ${VITE_PARTNER_ID:?VITE_PARTNER_ID is required}
+    ports:
+      - '127.0.0.1:5173:80'
+    depends_on:
+      - partner-api
+
 volumes:
   postgres_data:
   redis_data:
+  reconciliation_uploads:

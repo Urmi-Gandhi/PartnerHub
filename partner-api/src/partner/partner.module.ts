@@ -11,6 +11,7 @@ import { PartnerRequestCountService } from './partner-request-count.service.js';
 import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
 import { IdempotencyKey } from './entities/idempotency-key.entity.js';
 import { ParseIdempotencyKeyPipe } from './pipes/parse-idempotency-key.pipe.js';
+import { PartnerRateLimitGuard } from './guards/partner-rate-limit.guard.js';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { ParseIdempotencyKeyPipe } from './pipes/parse-idempotency-key.pipe.js';
     ParsePartnerRefPipe,
     ParseIdempotencyKeyPipe,
     PartnerApiKeyGuard,
+    PartnerRateLimitGuard,
     PartnerRequestCountService,
     PartnerRequestCountInterceptor,
   ],

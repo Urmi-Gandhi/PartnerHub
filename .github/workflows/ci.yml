@@ -1,0 +1,299 @@
+name: PartnerHub CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  allocation:
+    name: Shared Allocation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: shared/allocation
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: shared/allocation/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run allocation tests
+        run: npm test
+
+      - name: Build allocation package
+        run: npm run build
+
+  partner-api:
+    name: Partner API
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: partnerhub
+          POSTGRES_PASSWORD: partnerhub_ci_password
+          POSTGRES_DB: partnerhub_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U partnerhub -d partnerhub_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      localstack:
+        image: localstack/localstack:4.0.3
+        env:
+          SERVICES: sqs
+          DEBUG: '0'
+          AWS_DEFAULT_REGION: ap-south-1
+          SQS_ENDPOINT_STRATEGY: path
+        ports:
+          - 4566:4566
+        options: >-
+          --health-cmd "awslocal sqs list-queues --region ap-south-1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: '3000'
+
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_USERNAME: partnerhub
+      DB_PASSWORD: partnerhub_ci_password
+      DB_DATABASE: partnerhub_test
+
+      JWT_SECRET: partnerhub-ci-only-jwt-secret-1234567890
+      JWT_EXPIRES_IN_SECONDS: '3600'
+
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+
+      PARTNER_RATE_LIMIT_MAX: '100'
+      PARTNER_RATE_LIMIT_WINDOW_SECONDS: '60'
+
+      BANK_BASE_URL: http://127.0.0.1:4000
+      BANK_REQUEST_TIMEOUT_MS: '5000'
+      BANK_MAX_RETRIES: '2'
+      BANK_WEBHOOK_SECRET: partnerhub-ci-bank-webhook-secret
+
+      PARTNER_WEBHOOK_URL: http://127.0.0.1:5000/webhooks
+      PARTNER_WEBHOOK_SECRET: partnerhub-ci-partner-webhook-secret
+      PARTNER_WEBHOOK_TIMEOUT_MS: '5000'
+      PARTNER_WEBHOOK_MAX_RETRIES: '2'
+
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      SQS_ENDPOINT: http://127.0.0.1:4566
+      SQS_QUEUE_NAME: partnerhub-events-test
+
+      PAN_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            shared/allocation/package-lock.json
+            partner-api/package-lock.json
+
+      - name: Install shared allocation dependencies
+        working-directory: shared/allocation
+        run: npm ci
+
+      - name: Build shared allocation
+        working-directory: shared/allocation
+        run: npm run build
+
+      - name: Install API dependencies
+        working-directory: partner-api
+        run: npm ci --include=dev
+
+      - name: Run API lint
+        working-directory: partner-api
+        run: npm run lint
+
+      - name: Run API unit tests
+        working-directory: partner-api
+        run: npm test
+
+      - name: Build API
+        working-directory: partner-api
+        run: npm run build
+
+      - name: Run database migrations
+        working-directory: partner-api
+        run: |
+          node ./node_modules/typeorm/cli.js \
+            migration:run \
+            -d dist/config/data-source.js
+
+      - name: Initialize SQS test queue
+        run: |
+          docker exec ${{ job.services.localstack.id }} \
+            awslocal sqs create-queue \
+            --queue-name partnerhub-events-test \
+            --region ap-south-1 \
+            --attributes VisibilityTimeout=60,ReceiveMessageWaitTimeSeconds=20
+
+      - name: Start Mock Bank and webhook listener
+        env:
+          WEBHOOK_SECRET: ${{ env.BANK_WEBHOOK_SECRET }}
+          WEBHOOK_URL: http://127.0.0.1:3000/webhooks/bank
+        run: |
+          node mock-bank/server.js > /tmp/mock-bank.log 2>&1 &
+          node mock-bank/webhook-listener.js > /tmp/webhook-listener.log 2>&1 &
+
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+
+          cat /tmp/mock-bank.log
+          exit 1
+
+      - name: Run API E2E tests
+        working-directory: partner-api
+        run: npm run test:e2e
+
+      - name: Print service logs on failure
+        if: failure()
+        run: |
+          cat /tmp/mock-bank.log 2>/dev/null || true
+          cat /tmp/webhook-listener.log 2>/dev/null || true
+          docker logs ${{ job.services.localstack.id }} || true
+
+  partner-console:
+    name: Partner Console
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      VITE_API_BASE_URL: /api
+      VITE_PARTNER_ID: '11111111-1111-4111-8111-111111111111'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            shared/allocation/package-lock.json
+            partner-console/package-lock.json
+
+      - name: Install shared allocation dependencies
+        working-directory: shared/allocation
+        run: npm ci
+
+      - name: Build shared allocation
+        working-directory: shared/allocation
+        run: npm run build
+
+      - name: Install frontend dependencies
+        working-directory: partner-console
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: partner-console
+        run: npm run lint
+
+      - name: Run frontend tests
+        working-directory: partner-console
+        run: npm test
+
+      - name: Build frontend
+        working-directory: partner-console
+        run: npm run build
+
+  event-consumer:
+    name: Event Consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: event-consumer
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: event-consumer/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create test environment
+        run: |
+          cat > .env.test <<'EOF'
+          NODE_ENV=test
+          AWS_REGION=ap-south-1
+          AWS_ACCESS_KEY_ID=test
+          AWS_SECRET_ACCESS_KEY=test
+          SQS_ENDPOINT=http://127.0.0.1:4566
+          SQS_QUEUE_NAME=partnerhub-events-test
+          REDIS_HOST=127.0.0.1
+          REDIS_PORT=6379
+          PARTNER_WEBHOOK_URL=http://127.0.0.1:5000/webhooks
+          PARTNER_WEBHOOK_SECRET=partnerhub-ci-partner-webhook-secret
+          PARTNER_WEBHOOK_TIMEOUT_MS=5000
+          EVENT_DEDUP_TTL_SECONDS=604800
+          EOF
+
+      - name: Run consumer tests
+        run: npm test

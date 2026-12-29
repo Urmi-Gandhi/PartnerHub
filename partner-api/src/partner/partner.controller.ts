@@ -22,9 +22,10 @@ import { CurrentAuditContext } from '../audit/decorators/current-audit-context.d
 import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
 import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
 import { ParseIdempotencyKeyPipe } from './pipes/parse-idempotency-key.pipe.js';
+import { PartnerRateLimitGuard } from './guards/partner-rate-limit.guard.js';
 
 @Controller('partner')
-@UseGuards(PartnerApiKeyGuard)
+@UseGuards(PartnerApiKeyGuard, PartnerRateLimitGuard)
 @UseInterceptors(PartnerRequestCountInterceptor)
 export class PartnerController {
   constructor(private readonly partnerService: PartnerService) {}
