@@ -619,6 +619,65 @@ describe('Payment webhook idempotency (e2e)', () => {
     await verifyProcessedEvents(1);
   });
 
+  it('should allocate only once during a storm of 100 identical webhooks', async () => {
+    const payload = createPaymentEvent();
+    const startedAt = performance.now();
+
+    const responses = await Promise.all(
+      Array.from({ length: 100 }, () => sendWebhook(payload).expect(200)),
+    );
+
+    const durationMs = performance.now() - startedAt;
+
+    const duplicateCount = responses.filter(
+      (response) =>
+        (response.body as { duplicate: boolean }).duplicate === true,
+    ).length;
+
+    const originalCount = responses.filter(
+      (response) =>
+        (response.body as { duplicate: boolean }).duplicate === false,
+    ).length;
+
+    expect(responses).toHaveLength(100);
+    expect(originalCount).toBe(1);
+    expect(duplicateCount).toBe(99);
+
+    await verifySinglePayment();
+    await verifyProcessedEvents(1);
+
+    console.log('[Identical webhook storm]', {
+      totalRequests: responses.length,
+      originalCount,
+      duplicateCount,
+      durationMs: Number(durationMs.toFixed(2)),
+    });
+  }, 120000);
+
+  it('should allocate only once during a storm of 100 events with the same UTR', async () => {
+    const payload = createPaymentEvent();
+    const startedAt = performance.now();
+
+    const responses = await Promise.all(
+      Array.from({ length: 100 }, () =>
+        sendWebhook(createDuplicateEvent(payload)).expect(200),
+      ),
+    );
+
+    const durationMs = performance.now() - startedAt;
+
+    expect(responses).toHaveLength(100);
+
+    await verifySinglePayment();
+    await verifyProcessedEvents(100);
+
+    console.log('[Duplicate UTR storm]', {
+      totalRequests: responses.length,
+      uniqueEventIds: eventIds.size,
+      durationMs: Number(durationMs.toFixed(2)),
+    });
+  }, 120000);
+
   describe('Nightly lender settlement', () => {
     it('should generate settlement from actual payment allocations', async () => {
       await createSettlementPayment();
