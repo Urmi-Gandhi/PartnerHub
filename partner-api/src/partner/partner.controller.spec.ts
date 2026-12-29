@@ -7,6 +7,7 @@ import type { AuthenticatedPartner } from './interfaces/partner-request.interfac
 import { AuditActorType } from '../audit/entities/audit-log.entity.js';
 import type { AuditContext } from '../audit/interfaces/audit-context.interface.js';
 import { PartnerRequestCountInterceptor } from './interceptors/partner-request-count.interceptor.js';
+import { PartnerRateLimitGuard } from './guards/partner-rate-limit.guard.js';
 
 describe('PartnerController', () => {
   let controller: PartnerController;
@@ -56,6 +57,8 @@ describe('PartnerController', () => {
       ],
     })
       .overrideGuard(PartnerApiKeyGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(PartnerRateLimitGuard)
       .useValue({ canActivate: () => true })
       .overrideInterceptor(PartnerRequestCountInterceptor)
       .useValue({

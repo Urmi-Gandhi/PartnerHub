@@ -14,7 +14,7 @@ export function getPostgresConfig(
     password: configService.getOrThrow<string>('DB_PASSWORD'),
     database: configService.getOrThrow<string>('DB_DATABASE'),
     synchronize: false,
-    logging: configService.get<string>('NODE_ENV') === 'development',
+    logging: false,
   };
 }
 

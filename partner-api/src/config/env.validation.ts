@@ -26,6 +26,13 @@ export const envValidationSchema = Joi.object({
 
   REDIS_PORT: Joi.number().port().min(1).default(6379),
 
+  PARTNER_RATE_LIMIT_MAX: Joi.number().integer().positive().default(100),
+
+  PARTNER_RATE_LIMIT_WINDOW_SECONDS: Joi.number()
+    .integer()
+    .positive()
+    .default(60),
+
   BANK_BASE_URL: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .required(),
@@ -57,6 +64,8 @@ export const envValidationSchema = Joi.object({
     .default('http://127.0.0.1:4566'),
 
   SQS_QUEUE_NAME: Joi.string().default('partnerhub-events'),
+
+  PAN_ENCRYPTION_KEY: Joi.string().hex().length(64).required(),
 })
   .unknown(true)
   .prefs({
